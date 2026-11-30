@@ -187,8 +187,9 @@ export function NewEquipmentProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const resetBudget = useCallback(() => {
-    const fresh = createEmptyBudget();
-    setBudget(fresh);
+    // Arranca vacío pero en la MISMA empresa: `createEmptyBudget` nace en bemec
+    // y cambiarla acá movería también el numerador y la carpeta de Drive.
+    setBudget({ ...createEmptyBudget(), companyId: budget.companyId });
     refreshBudgetNumber(budget.companyId);
   }, [budget.companyId, refreshBudgetNumber]);
 

@@ -71,10 +71,11 @@ interface CommercialConditionsFieldsProps {
   meta: BudgetMeta;
   setMeta: (meta: Partial<BudgetMeta>) => void;
   /**
-   * Equipo nuevo cotiza con una sola alícuota: vender un equipo no se parte
-   * entre bobinado y materiales como una reparación.
+   * Equipo nuevo elige la alícuota equipo por equipo, así que no muestra este
+   * bloque: tenerla en los dos lugares era redundante y podían contradecirse.
+   * El resto de las condiciones es idéntico en los dos tipos de presupuesto.
    */
-  allowSplitIva?: boolean;
+  showIva?: boolean;
 }
 
 /**
@@ -85,34 +86,32 @@ interface CommercialConditionsFieldsProps {
 export function CommercialConditionsFields({
   meta,
   setMeta,
-  allowSplitIva = true,
+  showIva = true,
 }: CommercialConditionsFieldsProps) {
-  const ivaOptions = allowSplitIva
-    ? IVA_OPTIONS
-    : IVA_OPTIONS.filter((o) => o.value !== IVA_CONDITION_SPLIT);
-
   return (
     <div className="space-y-4">
-      <div>
-        <div className="flex items-center gap-1.5 mb-2 text-sm font-medium">
-          <Receipt className="h-4 w-4" />
-          IVA
+      {showIva && (
+        <div>
+          <div className="flex items-center gap-1.5 mb-2 text-sm font-medium">
+            <Receipt className="h-4 w-4" />
+            IVA
+          </div>
+          <ChipsRow
+            options={IVA_OPTIONS}
+            current={meta.ivaCondition ?? ''}
+            onSelect={(v) => setMeta({ ivaCondition: v })}
+          />
+          <Input
+            value={meta.ivaCondition ?? ''}
+            onChange={(e) => setMeta({ ivaCondition: e.target.value })}
+            placeholder="O escribí una condición personalizada..."
+            className="mt-2 h-8 text-xs"
+          />
+          <p className="text-[11px] text-muted-foreground mt-1.5">
+            Sin alícuota elegida el presupuesto sale neto, sin tabla de IVA.
+          </p>
         </div>
-        <ChipsRow
-          options={ivaOptions}
-          current={meta.ivaCondition ?? ''}
-          onSelect={(v) => setMeta({ ivaCondition: v })}
-        />
-        <Input
-          value={meta.ivaCondition ?? ''}
-          onChange={(e) => setMeta({ ivaCondition: e.target.value })}
-          placeholder="O escribí una condición personalizada..."
-          className="mt-2 h-8 text-xs"
-        />
-        <p className="text-[11px] text-muted-foreground mt-1.5">
-          Sin alícuota elegida el presupuesto sale neto, sin tabla de IVA.
-        </p>
-      </div>
+      )}
 
       <div>
         <div className="flex items-center gap-1.5 mb-2 text-sm font-medium">

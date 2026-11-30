@@ -597,8 +597,9 @@ export interface NewEquipmentItem {
   unitPriceARS: number;
   subtotalARS: number;
   /**
-   * Alícuota propia del equipo. Sin valor hereda el chip de Condiciones
-   * Comerciales: sólo hay que fijarla cuando este equipo difiere del resto.
+   * Alícuota del equipo, elegida en su tarjeta del formulario. Sin valor el
+   * equipo no entra en la discriminación de IVA (los presupuestos viejos, que
+   * la elegían con el chip de Condiciones Comerciales, caen en ese chip).
    */
   ivaRate?: NewEquipmentIvaRate;
   notes?: string;
@@ -634,6 +635,28 @@ export function newEquipmentLabel(
   const custom = item.customDescription?.trim();
   if (item.type === 'otro' && custom) return custom;
   return NEW_EQUIPMENT_TYPE_LABELS[item.type];
+}
+
+/**
+ * Importe de un presupuesto de equipo nuevo, en la moneda elegida.
+ *
+ * El precio se carga directo en esa moneda y el TC del encabezado es sólo una
+ * referencia para el cliente: acá NO se convierte nada. (La conversión por TC
+ * es cosa de los repuestos de una reparación, ver `lib/pricing/parts.ts`.)
+ */
+export function formatBudgetMoney(amount: number, currency: BudgetMeta['currency'] | undefined): string {
+  if (currency === 'USD') {
+    return `U$S ${new Intl.NumberFormat('es-AR', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(amount)}`;
+  }
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(amount);
 }
 
 // New Equipment Budget (for sales)

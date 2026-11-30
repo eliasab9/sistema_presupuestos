@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useNewEquipment } from '@/lib/new-equipment-context';
-import { COMPANIES, newEquipmentLabel } from '@/types/budget';
+import { COMPANIES, formatBudgetMoney, newEquipmentLabel } from '@/types/budget';
 import { calculateNewEquipmentIvaBreakdown } from '@/lib/pricing/calculations';
 import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 
@@ -50,14 +50,8 @@ export function NewEquipmentPreview() {
   const company = COMPANIES[budget.companyId];
   const primaryColor = company.primaryColor;
 
-  const formatCurrency = (amount: number) =>
-    new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(amount);
-
-  /** Mismo criterio que el SUBTOTAL: si el presupuesto va en USD, el desglose también. */
-  const formatTotal = (amount: number) =>
-    meta.currency === 'USD' && meta.exchangeRate > 0
-      ? `U$S ${(amount / meta.exchangeRate).toFixed(2)}`
-      : formatCurrency(amount);
+  /** Los precios ya están cargados en la moneda del presupuesto: no se convierten. */
+  const money = (amount: number) => formatBudgetMoney(amount, meta.currency);
 
   const iva = calculateNewEquipmentIvaBreakdown(items, meta.ivaCondition);
 
@@ -153,7 +147,12 @@ export function NewEquipmentPreview() {
                   </h2>
                   <p style={{ fontSize: '9px', color: '#666', margin: '2px 0' }}>Fecha: {meta.date}</p>
                   <p style={{ fontSize: '9px', color: '#666', margin: '2px 0' }}>Válido hasta: {meta.validUntil}</p>
-                  <p style={{ fontSize: '9px', color: '#666', margin: '2px 0' }}>TC: ${meta.exchangeRate.toLocaleString('es-AR')} / U$S</p>
+                  {/* El TC es sólo una referencia para el cliente: no convierte precios. */}
+                  {meta.exchangeRate > 0 && (
+                    <p style={{ fontSize: '9px', color: '#666', margin: '2px 0' }}>
+                      TC ref.: ${meta.exchangeRate.toLocaleString('es-AR')} / U$S
+                    </p>
+                  )}
                 </div>
               </header>
 
@@ -221,8 +220,8 @@ export function NewEquipmentPreview() {
                             )}
                           </td>
                           <td style={{ textAlign: 'center', padding: '6px 0' }}>{item.quantity}</td>
-                          <td style={{ textAlign: 'right', padding: '6px 0' }}>{formatCurrency(item.unitPriceARS)}</td>
-                          <td style={{ textAlign: 'right', padding: '6px 0', fontWeight: 600 }}>{formatCurrency(item.subtotalARS)}</td>
+                          <td style={{ textAlign: 'right', padding: '6px 0' }}>{money(item.unitPriceARS)}</td>
+                          <td style={{ textAlign: 'right', padding: '6px 0', fontWeight: 600 }}>{money(item.subtotalARS)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -235,16 +234,16 @@ export function NewEquipmentPreview() {
                 <section style={{ borderTop: `3px solid ${primaryColor}`, paddingTop: '10px', marginBottom: '15px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px', fontWeight: 'bold' }}>
                     <span>SUBTOTAL</span>
-                    <span style={{ color: primaryColor }}>{formatTotal(subtotalItems)}</span>
+                    <span style={{ color: primaryColor }}>{money(subtotalItems)}</span>
                   </div>
                 </section>
               )}
 
               {/* Discriminación de IVA — el presupuesto se cotiza neto, esto es
                   sólo informativo para que el cliente sepa qué alícuota aplica.
-                  Se oculta junto con el SUBTOTAL: si no se muestra el total,
-                  esta tabla lo delataría. */}
-              {showTotal !== false && iva && iva.net > 0 && (
+                  Sale igual con el SUBTOTAL oculto: la carga impositiva tiene
+                  que verse en los dos escenarios (pedido del usuario). */}
+              {iva && iva.net > 0 && (
                 <section style={{ marginTop: '12px', marginBottom: '15px' }}>
                   <h3 style={{
                     fontSize: '10px', fontWeight: 'bold', color: primaryColor, textTransform: 'uppercase',
@@ -264,15 +263,15 @@ export function NewEquipmentPreview() {
                       {iva.lines.map((line) => (
                         <tr key={line.label} style={{ borderBottom: '1px solid #f0f0f0' }}>
                           <td style={{ padding: '3px 0' }}>{line.label}</td>
-                          <td style={{ textAlign: 'right', padding: '3px 0' }}>{formatTotal(line.base)}</td>
-                          <td style={{ textAlign: 'right', padding: '3px 0' }}>{formatTotal(line.iva)}</td>
+                          <td style={{ textAlign: 'right', padding: '3px 0' }}>{money(line.base)}</td>
+                          <td style={{ textAlign: 'right', padding: '3px 0' }}>{money(line.iva)}</td>
                         </tr>
                       ))}
                       <tr style={{ fontWeight: 'bold', color: '#333' }}>
                         <td style={{ padding: '4px 0' }}>Total con IVA</td>
-                        <td style={{ textAlign: 'right', padding: '4px 0' }}>{formatTotal(iva.net)}</td>
+                        <td style={{ textAlign: 'right', padding: '4px 0' }}>{money(iva.net)}</td>
                         <td style={{ textAlign: 'right', padding: '4px 0', color: primaryColor }}>
-                          {formatTotal(iva.gross)}
+                          {money(iva.gross)}
                         </td>
                       </tr>
                     </tbody>

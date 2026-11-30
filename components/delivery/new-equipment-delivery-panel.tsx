@@ -79,7 +79,7 @@ function getStepDisplay(step: DeliveryStep) {
 }
 
 export function NewEquipmentDeliveryPanel() {
-  const { budget, setMeta, refreshBudgetNumber } = useNewEquipment();
+  const { budget, setMeta, refreshBudgetNumber, resetBudget } = useNewEquipment();
   const company = COMPANIES[budget.companyId];
 
   const [settings, setSettings] = useState<DeliverySettings>(() => getDefaultDeliverySettings());
@@ -193,9 +193,22 @@ export function NewEquipmentDeliveryPanel() {
         fileName: effective.fileName,
         fileFormat: 'pdf',
       }).catch((e) => console.error('Failed to sync sent equipo_nuevo budget to DB:', e));
+
+      toast.success('Presupuesto enviado y archivado como pendiente');
+      // El próximo presupuesto arranca limpio: antes quedaban cargados los
+      // equipos del anterior. `resetBudget` ya pide el número siguiente.
+      // Con un poco de aire para que se vea el estado de éxito.
+      setTimeout(() => {
+        resetBudget();
+        setWorkflowResult(null);
+        setWorkflowState(createInitialWorkflowState());
+      }, 1500);
+    } else if (result.steps.generate.success && !budget.sentAt) {
+      // Éxito parcial: el archivo salió pero algún paso falló, así que se
+      // refresca el número para que el reintento no reutilice el mismo. Un
+      // presupuesto reabierto conserva el suyo: no se renumera nunca.
+      refreshBudgetNumber();
     }
-    // Un presupuesto reabierto conserva su número: refrescarlo lo renumeraría.
-    if (result.steps.generate.success && !budget.sentAt) refreshBudgetNumber();
   };
 
   const runDeliveryWorkflowInternal = async (

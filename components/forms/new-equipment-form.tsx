@@ -15,8 +15,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { Trash2, Zap, Droplets, Settings, Gauge, Package, ChevronsUpDown, Check, Plus, X, Loader2 } from 'lucide-react';
-import { NEW_EQUIPMENT_TYPE_LABELS, newEquipmentLabel, type NewEquipmentType, type NewEquipmentItem } from '@/types/budget';
-import { defaultNewEquipmentRate } from '@/lib/pricing/calculations';
+import { NEW_EQUIPMENT_TYPE_LABELS, formatBudgetMoney, newEquipmentLabel, type NewEquipmentType, type NewEquipmentItem } from '@/types/budget';
 import { NewEquipmentDeliveryPanel } from '@/components/delivery/new-equipment-delivery-panel';
 import { SellerPicker, type SellerFromApi } from '@/components/forms/sections/seller-picker';
 import { CommercialConditionsFields } from '@/components/forms/sections/commercial-conditions-section';
@@ -116,18 +115,9 @@ function HPSelector({
   );
 }
 
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat('es-AR', {
-    style: 'currency',
-    currency: 'ARS',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
 function EquipmentItemCard({ item }: { item: NewEquipmentItem }) {
   const { budget, updateItem, removeItem } = useNewEquipment();
-  const inheritedRate = defaultNewEquipmentRate(budget.meta.ivaCondition);
+  const currency = budget.meta.currency;
 
   const renderSpecificFields = () => {
     switch (item.type) {
@@ -302,7 +292,7 @@ function EquipmentItemCard({ item }: { item: NewEquipmentItem }) {
             />
           </div>
           <div>
-            <Label className="text-xs">Precio Unit. (ARS)</Label>
+            <Label className="text-xs">Precio Unit. ({currency === 'USD' ? 'U$S' : 'ARS'})</Label>
             <Input
               type="number"
               min={0}
@@ -314,13 +304,13 @@ function EquipmentItemCard({ item }: { item: NewEquipmentItem }) {
           <div>
             <Label className="text-xs">Subtotal</Label>
             <div className="h-9 flex items-center px-3 bg-muted rounded-md font-medium">
-              {formatCurrency(item.subtotalARS)}
+              {formatBudgetMoney(item.subtotalARS, currency)}
             </div>
           </div>
         </div>
 
-        {/* Alícuota de IVA — sólo hay que tocarla si este equipo difiere del chip
-            de Condiciones Comerciales. Volver a clickearla vuelve a heredar. */}
+        {/* Alícuota de IVA — se elige acá y en ningún otro lado: Condiciones
+            Comerciales ya no la pide. Volver a clickear la activa la saca. */}
         <div>
           <Label className="text-xs">IVA</Label>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -336,13 +326,11 @@ function EquipmentItemCard({ item }: { item: NewEquipmentItem }) {
                 {rate === 10.5 ? '10,5%' : '21%'}
               </Button>
             ))}
-            <span className="text-xs text-muted-foreground">
-              {item.ivaRate !== undefined
-                ? 'Alícuota propia de este equipo'
-                : inheritedRate !== null
-                ? `Hereda ${inheritedRate === 10.5 ? '10,5%' : '21%'} de Condiciones Comerciales`
-                : 'Elegí la alícuota acá o en Condiciones Comerciales'}
-            </span>
+            {item.ivaRate === undefined && (
+              <span className="text-xs text-muted-foreground">
+                Sin alícuota este equipo no entra en la discriminación de IVA
+              </span>
+            )}
           </div>
         </div>
 
@@ -626,8 +614,13 @@ export function NewEquipmentForm() {
         {/* Totals */}
         <section>
           <div className="bg-muted/50 rounded-lg p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b">
-              <Label className="text-xs">Tipo de Cambio (TC)</Label>
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 pb-3 border-b">
+              <div>
+                <Label className="text-xs">Tipo de Cambio (TC)</Label>
+                <p className="text-[11px] text-muted-foreground">
+                  Sólo de referencia para el cliente: no convierte los precios.
+                </p>
+              </div>
               <div className="flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">$</span>
                 <Input
@@ -640,6 +633,30 @@ export function NewEquipmentForm() {
                 <span className="text-sm text-muted-foreground">/ U$S</span>
               </div>
             </div>
+
+            {/* Moneda de los precios: se cargan e imprimen tal cual, sin pasar
+                por el TC. Se elige aunque el total esté oculto, porque también
+                manda en los precios unitarios de cada equipo. */}
+            <div className="flex items-center justify-between pb-3 border-b">
+              <span className="text-sm text-muted-foreground">Moneda de los precios</span>
+              <div className="inline-flex rounded-md border bg-white overflow-hidden text-xs">
+                {(['ARS', 'USD'] as const).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setMeta({ currency: c })}
+                    className={`px-2 py-1 transition-colors ${
+                      (meta.currency ?? 'ARS') === c
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Toggle total visibility */}
             <div className="flex items-center justify-between">
               <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -652,54 +669,28 @@ export function NewEquipmentForm() {
                 <span className="text-sm text-muted-foreground">Mostrar total en el presupuesto</span>
               </label>
               {showTotal && (
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex rounded-md border bg-white overflow-hidden text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setMeta({ currency: 'ARS' })}
-                      className={`px-2 py-1 transition-colors ${
-                        (meta.currency ?? 'ARS') === 'ARS'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:bg-muted'
-                      }`}
-                    >
-                      ARS
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMeta({ currency: 'USD' })}
-                      className={`px-2 py-1 transition-colors ${
-                        meta.currency === 'USD'
-                          ? 'bg-primary text-primary-foreground'
-                          : 'text-muted-foreground hover:bg-muted'
-                      }`}
-                    >
-                      USD
-                    </button>
-                  </div>
-                  <span className="text-lg font-bold">
-                    {meta.currency === 'USD' && meta.exchangeRate > 0
-                      ? `U$S ${(subtotalItems / meta.exchangeRate).toFixed(2)}`
-                      : formatCurrency(subtotalItems)}
-                  </span>
-                </div>
+                <span className="text-lg font-bold">
+                  {formatBudgetMoney(subtotalItems, meta.currency)}
+                </span>
               )}
             </div>
-            {showTotal && meta.currency === 'USD' && meta.exchangeRate <= 0 && (
-              <p className="text-xs text-destructive">Ingresá un TC válido para ver el total en USD.</p>
+            {!showTotal && (
+              <p className="text-[11px] text-muted-foreground">
+                El total queda oculto, pero la discriminación de IVA sale igual.
+              </p>
             )}
           </div>
         </section>
 
         <Separator />
 
-        {/* Condiciones comerciales — mismos chips que reparación, pero sin la
-            opción "Ambos": una venta lleva una sola alícuota. */}
+        {/* Condiciones comerciales — idénticas a reparación. El IVA no va acá:
+            lo elige cada equipo en su tarjeta. */}
         <section>
           <h3 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wide">
             Condiciones Comerciales
           </h3>
-          <CommercialConditionsFields meta={meta} setMeta={setMeta} allowSplitIva={false} />
+          <CommercialConditionsFields meta={meta} setMeta={setMeta} showIva={false} />
         </section>
 
         <Separator />

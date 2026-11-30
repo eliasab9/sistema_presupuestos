@@ -439,10 +439,13 @@ interface IvaNewEquipmentItem {
 }
 
 /**
- * La alícuota del chip de Condiciones Comerciales, que es la que heredan los
- * equipos sin `ivaRate` propio. `null` si el chip no está elegido.
+ * Alícuota del chip de Condiciones Comerciales.
+ *
+ * El formulario de equipo nuevo ya no muestra ese chip (la alícuota se elige
+ * equipo por equipo), pero los presupuestos viejos la tienen en la cabecera:
+ * sigue siendo el fallback de los ítems sin `ivaRate`. `null` si no hay chip.
  */
-export function defaultNewEquipmentRate(ivaCondition: string | undefined): NewEquipmentIvaRate | null {
+function defaultNewEquipmentRate(ivaCondition: string | undefined): NewEquipmentIvaRate | null {
   const mode = resolveIvaMode(ivaCondition);
   // El modo `split` es de reparación: reparte por tipo de trabajo, no por equipo.
   if (mode === 'reduced') return 10.5;
@@ -454,11 +457,11 @@ export function defaultNewEquipmentRate(ivaCondition: string | undefined): NewEq
  * Desglose de IVA de un presupuesto de equipo nuevo.
  *
  * Un presupuesto puede mezclar alícuotas: cada equipo usa su `ivaRate` y, si no
- * tiene, la del chip de Condiciones Comerciales. Devuelve una fila por alícuota
- * efectivamente usada (dos como máximo).
+ * tiene, la del chip de cabecera de los presupuestos viejos. Devuelve una fila
+ * por alícuota efectivamente usada (dos como máximo).
  *
- * Devuelve `null` si algún equipo queda sin alícuota — sin el chip elegido no
- * nos corresponde inventarla, y una tabla parcial no cerraría con el SUBTOTAL.
+ * Devuelve `null` si algún equipo queda sin alícuota — no nos corresponde
+ * inventarla, y una tabla parcial no cerraría con el SUBTOTAL.
  */
 export function calculateNewEquipmentIvaBreakdown(
   items: IvaNewEquipmentItem[],
