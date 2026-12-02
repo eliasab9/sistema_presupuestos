@@ -109,6 +109,9 @@ function clientBudgetToRow(b: Record<string, unknown>) {
     items: (b.items as unknown[]) ?? [],
     taxes: (b.taxes as unknown[]) ?? [],
 
+    // Sólo equipo_nuevo manda este flag; una reparación lo deja en NULL.
+    showTotal: typeof b.showTotal === 'boolean' ? b.showTotal : null,
+
     driveFileId: (b.driveFileId as string) ?? null,
     driveWebViewLink: (b.driveWebViewLink as string) ?? null,
     fileName: (b.fileName as string) ?? null,
@@ -132,6 +135,7 @@ function rowToClientBudget(r: typeof budgets.$inferSelect): Partial<Budget> & {
   budgetType: string;
   items: unknown[];
   subtotalItems: number;
+  showTotal: boolean;
   emailThreadId: string | null;
   emailMessageId: string | null;
   emailReferences: string | null;
@@ -160,6 +164,8 @@ function rowToClientBudget(r: typeof budgets.$inferSelect): Partial<Budget> & {
     // a NewEquipmentBudget without an extra round-trip.
     items: (r.items as unknown[]) ?? [],
     subtotalItems: Number(r.subtotalItems ?? 0),
+    // NULL = presupuesto viejo o reparación: muestran el subtotal.
+    showTotal: r.showTotal ?? true,
     taxes: (r.taxes as Budget['taxes']) ?? [],
     subtotalLabor: Number(r.subtotalLabor ?? 0),
     subtotalBearings: Number(r.subtotalBearings ?? 0),

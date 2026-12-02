@@ -130,6 +130,10 @@ export const budgets = pgTable('budgets', {
   // shared
   taxes:       jsonb('taxes').notNull().default([]),  // TaxLine[]
 
+  // equipo_nuevo: si el documento imprime la línea SUBTOTAL. Nullable = los
+  // presupuestos viejos y los de reparación, que siempre la muestran.
+  showTotal: boolean('show_total'),
+
   // ── Sent file metadata (Google Drive) ─────────────────────────────────────
   // Set after a successful delivery so the file can be reopened from any device.
   driveFileId:      text('drive_file_id'),       // Google Drive file ID

@@ -169,7 +169,9 @@ function rehydrateNewEquipmentBudgetFromRow(row: Record<string, unknown>): NewEq
     taxes: (row.taxes as NewEquipmentBudget['taxes']) ?? [],
     totalTax: Number(row.totalTax ?? 0),
     totalFinal: Number(row.totalFinal ?? 0),
-    showTotal: true,
+    // Ojo: `?? true` y no `||`. Ocultar el total es `false` y un `||` lo
+    // pisaría; el `true` es sólo para los presupuestos sin la columna.
+    showTotal: typeof row.showTotal === 'boolean' ? row.showTotal : true,
     sentAt: typeof row.sentAt === 'string' ? row.sentAt : (row.sentAt instanceof Date ? row.sentAt.toISOString() : undefined),
     createdAt: typeof row.createdAt === 'string' ? row.createdAt : new Date().toISOString(),
     updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : new Date().toISOString(),
