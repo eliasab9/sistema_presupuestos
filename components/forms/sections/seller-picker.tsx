@@ -31,23 +31,30 @@ export function SellerPicker({ companyId, responsable, onSelect }: Props) {
     setLoading(true);
     fetch(`/api/sellers?companyId=${companyId}`)
       .then(r => r.json())
-      .then((data: SellerFromApi[]) => {
-        setSellers(data);
-        if (data.length > 0) {
-          // Auto-select the seller that matches the current responsable,
-          // or the first seller if none is set. This ensures sellerId is
-          // always populated so "Guardar firma" is enabled.
-          const match = responsable
-            ? (data.find(s => s.name === responsable) ?? data[0])
-            : data[0];
-          onSelect(match);
-        }
-      })
+      .then((data: SellerFromApi[]) => setSellers(data))
       .catch(() => setSellers([]))
       .finally(() => setLoading(false));
-  // onSelect intentionally omitted — we only want this to run when sellers load
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId]);
+
+  // Aplica el vendedor: el que coincide con `responsable` o el primero.
+  //
+  // Va en su propio efecto y depende de `responsable` a propósito. La firma no
+  // se guarda en el presupuesto, se copia del vendedor acá, así que todo lo que
+  // limpie el meta la borra: `resetBudget()` después de enviar dejaba el
+  // presupuesto siguiente sin firma, y un presupuesto reabierto venía con el
+  // nombre del responsable pero sin firma (la DB no la persiste). Con la carga
+  // atada sólo a `companyId` el efecto no se repetía porque los chips siguen
+  // montados — y encima se veían elegidos, porque sin `responsable` el estilo
+  // cae en el primero.
+  //
+  // No cicla: `onSelect` deja `responsable` en el nombre del elegido, y con la
+  // dependencia ya en ese valor el efecto no vuelve a correr.
+  useEffect(() => {
+    if (sellers.length === 0) return;
+    onSelect(sellers.find(s => s.name === responsable) ?? sellers[0]);
+  // onSelect se omite: cambia de identidad en cada render del padre.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sellers, responsable]);
 
   return (
     <div className="space-y-2">

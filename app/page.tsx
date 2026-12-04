@@ -296,9 +296,13 @@ function BudgetApp() {
     }
   };
 
+  // Los dos tipos de presupuesto viven en contextos separados y los dos siguen
+  // montados: resetear sólo el de reparación dejaba los equipos del presupuesto
+  // anterior cargados si después se elegía "equipo nuevo".
   const handleConfirmPendingAction = () => {
     if (pendingAction === 'new') {
       resetBudget();
+      newEquipmentContext.resetBudget();
       clearDraft();
       setCurrentView('company');
       toast.success('Selecciona una empresa para el nuevo presupuesto');
@@ -306,6 +310,7 @@ function BudgetApp() {
       const currentCompanyId = budget.companyId;
       resetBudget();
       setCompany(currentCompanyId);
+      newEquipmentContext.resetBudget();
       clearDraft();
       toast.success('Formulario limpiado');
     }

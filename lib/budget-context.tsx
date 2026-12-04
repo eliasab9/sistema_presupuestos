@@ -511,7 +511,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, [budget.companyId]);
 
   // Auto-save draft — sync allSections before saving so multi-section data is never stale
+  //
+  // Un presupuesto ya enviado NO es un borrador: vive en la DB y en el historial.
+  // Guardarlo acá hacía que abrir uno para editar lo dejara pegado como borrador
+  // y volviera a aparecer —con su `id`, su número y su `sentAt`— la próxima vez
+  // que se quería arrancar uno nuevo. El borrador sólo recupera trabajo sin enviar.
   useEffect(() => {
+    if (budget.sentAt) return;
     const timeout = setTimeout(() => {
       const syncedSections = syncActiveSection(budget);
       saveDraft({ ...budget, allSections: syncedSections });
@@ -526,7 +532,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
     const draft = loadDraft();
     const companyId = draft?.companyId ?? 'bemec';
-    if (draft && draft.id) {
+    // `sentAt` descarta los borradores que dejó escritos la versión anterior:
+    // eran presupuestos ya enviados que se habían abierto para editar.
+    if (draft && draft.id && !draft.sentAt) {
       dispatch({ type: 'SET_BUDGET', payload: draft as Budget });
     }
 
