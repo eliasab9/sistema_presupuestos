@@ -2,8 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db, sellers } from '@/lib/db';
 import { eq } from 'drizzle-orm';
 import { createLogger } from '@/lib/logger';
+import { z } from 'zod';
+import { companyIdSchema, parseJsonBody } from '@/lib/api/validation';
 
 const log = createLogger('sellers');
+
+const sellerCreateSchema = z.object({
+  companyId: companyIdSchema,
+  name: z.string().min(1, 'el nombre del vendedor es obligatorio'),
+  email: z.string().nullish(),
+  phone: z.string().nullish(),
+  signature: z.string().nullish(),
+});
 
 // Default sellers to seed per company if none exist
 const DEFAULT_SELLERS: { name: string; companyId: string }[] = [
@@ -49,13 +59,11 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/sellers — create a new seller */
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const { companyId, name, email, phone, signature } = body;
+  const parsed = await parseJsonBody(req, sellerCreateSchema);
+  if (!parsed.ok) return parsed.response;
 
-    if (!companyId || !name) {
-      return NextResponse.json({ error: 'companyId and name are required' }, { status: 400 });
-    }
+  try {
+    const { companyId, name, email, phone, signature } = parsed.data;
 
     const [row] = await db
       .insert(sellers)

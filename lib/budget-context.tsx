@@ -16,7 +16,7 @@ import type {
   CompanyId,
   RepairSection,
 } from '@/types/budget';
-import { generateBudgetNumber, formatDate, addDays, calculateSubtotals } from '@/lib/pricing/calculations';
+import { generateBudgetNumber, formatDate, addDays, calculateSubtotals, priceFromUSD } from '@/lib/pricing/calculations';
 import { getLastBudgetNumber, saveDraft, loadDraft } from '@/lib/storage/budgets';
 import { fetchNextBudgetNumber } from '@/lib/delivery/sheets-service';
 
@@ -159,26 +159,32 @@ function budgetReducer(state: Budget, action: BudgetAction): Budget {
 
       // Recalculate USD-based items in flat arrays (active section)
       const tc = action.payload.exchangeRate!;
-      const recalcBearings = (bs: typeof state.bearings) =>
-        bs.map(b => ({
-          ...b,
-          subtotalARS: Math.round((b.unitCostUSD / 0.65) * tc * b.quantity),
-          formula: `U$S ${b.unitCostUSD.toFixed(2)} / 0,65 × TC ${tc} × ${b.quantity}`,
-        }));
-      const recalcSpareParts = (sp: typeof state.spareParts) =>
-        sp.map(s => ({
-          ...s,
-          subtotalARS: Math.round((s.unitPriceUSD / 0.65) * tc * s.quantity),
-          formula: `U$S ${s.unitPriceUSD.toFixed(2)} / 0,65 × TC ${tc} × ${s.quantity}`,
-        }));
+      const recalcBearings = (bs: BearingItem[]) =>
+        bs.map(b => ({ ...b, ...priceFromUSD(b.unitCostUSD, tc, b.quantity) }));
+      const recalcSpareParts = (sp: SparePartItem[]) =>
+        sp.map(s => ({ ...s, ...priceFromUSD(s.unitPriceUSD, tc, s.quantity) }));
+      // Los mecanizados de catálogo también se cotizan en dólares. Antes no se
+      // repreciaban, así que cambiar el TC dejaba el presupuesto con dos tipos
+      // de cambio adentro — y los agregados con el TC en 0 quedaban en $ 0 para
+      // siempre. Los de precio tipeado a mano no tienen `unitPriceUSD` y no se
+      // tocan.
+      const recalcMachining = (ms: MachiningItem[]) =>
+        ms.map(m => {
+          if (!m.unitPriceUSD) return m;
+          const unitPriceARS = priceFromUSD(m.unitPriceUSD, tc, 1).subtotalARS;
+          return { ...m, unitPriceARS, subtotalARS: unitPriceARS * m.quantity };
+        });
 
       // Also recalculate all stored sections
       const recalcedSections = state.allSections.map((section, i) => {
-        if (i === state.activeSectionIdx) {
-          // Active section: use the current flat arrays (will be synced below)
-          return { ...section, bearings: recalcBearings(state.bearings), spareParts: recalcSpareParts(state.spareParts) };
-        }
-        return { ...section, bearings: recalcBearings(section.bearings), spareParts: recalcSpareParts(section.spareParts) };
+        // Active section: use the current flat arrays (will be synced below)
+        const src = i === state.activeSectionIdx ? state : section;
+        return {
+          ...section,
+          bearings: recalcBearings(src.bearings),
+          spareParts: recalcSpareParts(src.spareParts),
+          machining: recalcMachining(src.machining),
+        };
       });
 
       return {
@@ -186,6 +192,7 @@ function budgetReducer(state: Budget, action: BudgetAction): Budget {
         meta: newMeta,
         bearings: recalcBearings(state.bearings),
         spareParts: recalcSpareParts(state.spareParts),
+        machining: recalcMachining(state.machining),
         allSections: recalcedSections,
         updatedAt: new Date().toISOString(),
       };

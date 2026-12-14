@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CircleDot, Plus, Trash2 } from 'lucide-react';
-import { calculateBearingPrice, formatARS } from '@/lib/pricing/calculations';
+import { calculateBearingPrice, formatARS, priceFromUSD } from '@/lib/pricing/calculations';
 import { BEARING_PRICING } from '@/lib/pricing/data';
 import type { BearingItem } from '@/types/budget';
 import {
@@ -52,12 +52,11 @@ export function BearingsSection() {
     
     const newQuantity = updates.quantity ?? item.quantity;
     const newUnitCost = updates.unitCostUSD ?? item.unitCostUSD;
-    
-    // Recalculate subtotal
-    const subtotalARS = Math.round((newUnitCost / 0.65) * meta.exchangeRate * newQuantity);
-    const formula = `U$S ${newUnitCost.toFixed(2)} / 0,65 × TC ${meta.exchangeRate} × ${newQuantity}`;
-    
-    updateBearing(id, { ...updates, subtotalARS, formula });
+
+    updateBearing(id, {
+      ...updates,
+      ...priceFromUSD(newUnitCost, meta.exchangeRate, newQuantity),
+    });
   };
 
   // Get unique bearing codes with prices

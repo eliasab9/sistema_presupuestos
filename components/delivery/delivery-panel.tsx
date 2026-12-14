@@ -26,6 +26,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useBudget, withSyncedSections } from '@/lib/budget-context';
 import { COMPANIES } from '@/types/budget';
+import type { Budget } from '@/types/budget';
 import { saveBudget } from '@/lib/storage/budgets';
 import { syncSentBudgetToDb } from '@/lib/storage/budgets-api';
 import { WorkflowProgress } from './workflow-progress';
@@ -44,11 +45,17 @@ import {
 import { buildBudgetFileName } from '@/lib/delivery/file-builder';
 import { buildBudgetEmailSubject, buildBudgetEmailBody } from '@/lib/delivery/email-builder';
 import { parseEmailThreadRef, buildReplySubject } from '@/lib/delivery/email-thread';
-import { runDeliveryWorkflow, validateDeliverySettings, retryWorkflowStep } from '@/lib/delivery/workflow';
+import {
+  runDeliveryWorkflow,
+  validateDeliverySettings,
+  retryWorkflowStep,
+  isDeliveryComplete,
+} from '@/lib/delivery/workflow';
 import { reserveBudgetNumber } from '@/lib/delivery/sheets-service';
+import { validateBudgetPricing } from '@/lib/pricing/calculations';
 
 export function DeliveryPanel() {
-  const { budget, setMeta, refreshBudgetNumber, resetBudget } = useBudget();
+  const { budget, setMeta, resetBudget } = useBudget();
   const company = COMPANIES[budget.companyId];
 
   // Settings state
@@ -62,6 +69,21 @@ export function DeliveryPanel() {
 
   // Preview/confirmation modal state
   const [pendingAction, setPendingAction] = useState<null | 'full' | 'drive' | 'email'>(null);
+
+  /**
+   * Lo que se envió de verdad en el último intento.
+   *
+   * El reintento tiene que usar esto y no `budget`/`settings`: cuando la reserva
+   * cambia el número, `budgetToSend` y `effective.fileName` se rearman con el
+   * número nuevo, pero eso vive sólo dentro de `handleConfirmSend`. Reintentando
+   * con el estado del formulario el archivo se subía a Drive con otro nombre que
+   * el que ya tenía el PDF generado.
+   */
+  const lastSendRef = useRef<{
+    action: 'full' | 'drive' | 'email';
+    budget: Budget;
+    settings: DeliverySettings;
+  } | null>(null);
 
   // Hilo de correo: texto pegado por el usuario. Vacío = mail nuevo.
   const [threadRaw, setThreadRaw] = useState('');
@@ -130,13 +152,21 @@ export function DeliveryPanel() {
     }));
   };
 
-  // Validate before running
-  const validate = useCallback(() => {
-    const result = validateDeliverySettings(budget, settings);
-    setValidationErrors(result.errors);
-    return result.valid;
-  }, [budget, settings]);
-  
+  /**
+   * Valida los settings Y los precios.
+   *
+   * `validateDeliverySettings` nunca miró la plata: con el TC en 0 un rodamiento
+   * se cotiza en $ 0 y el renglón sale en cero en el PDF que firma el cliente.
+   */
+  const validateFor = useCallback((s: DeliverySettings) => {
+    const errors = [
+      ...validateDeliverySettings(budget, s).errors,
+      ...validateBudgetPricing(budget),
+    ];
+    setValidationErrors(errors);
+    return errors.length === 0;
+  }, [budget]);
+
   // Build effective settings for a given action (used by modal preview + execute)
   const settingsForAction = useCallback((action: 'full' | 'drive' | 'email'): DeliverySettings => {
     if (action === 'drive') return { ...settings, saveToDrive: true, sendEmail: false };
@@ -146,30 +176,74 @@ export function DeliveryPanel() {
 
   // Open preview modal after validation
   const handleRunWorkflow = () => {
-    if (!validate()) return;
+    if (!validateFor(settings)) return;
     setPendingAction('full');
   };
 
   const handleSaveToDrive = () => {
-    const driveOnly = settingsForAction('drive');
-    const validation = validateDeliverySettings(budget, driveOnly);
-    if (!validation.valid) {
-      setValidationErrors(validation.errors);
-      return;
-    }
-    setValidationErrors([]);
+    if (!validateFor(settingsForAction('drive'))) return;
     setPendingAction('drive');
   };
 
   const handleSendEmail = () => {
-    const emailOnly = settingsForAction('email');
-    const validation = validateDeliverySettings(budget, emailOnly);
-    if (!validation.valid) {
-      setValidationErrors(validation.errors);
+    if (!validateFor(settingsForAction('email'))) return;
+    setPendingAction('email');
+  };
+
+  /**
+   * Cierra un envío exitoso: archiva, persiste en la base y limpia el formulario.
+   *
+   * Lo comparten el envío y el reintento. Antes el reintento no llamaba nunca a
+   * `syncSentBudgetToDb`: si el correo fallaba y después salía por reintento, el
+   * cliente tenía su presupuesto y en Postgres no quedaba nada.
+   */
+  const finishSuccessfulSend = async (
+    sent: Budget,
+    effective: DeliverySettings,
+    drive: { fileId?: string; webViewLink?: string }
+  ) => {
+    const sentAt = new Date().toISOString();
+    // Archive sent budget as "pending" and clear form for next budget
+    try {
+      saveBudget({ ...sent, status: 'pending', sentAt });
+    } catch (e) {
+      console.error('Failed to archive sent budget:', e);
+    }
+
+    // Persist to DB so the budget is accessible from any device, including
+    // the Drive link so the file can be reopened from the history page.
+    try {
+      await syncSentBudgetToDb(sent, {
+        budgetType: 'reparacion',
+        status: 'pending',
+        sentAt,
+        driveFileId: drive.fileId,
+        driveWebViewLink: drive.webViewLink,
+        fileName: effective.fileName,
+        fileFormat: 'pdf',
+        emailThreadId: effective.emailThread?.threadId,
+        emailMessageId: effective.emailThread?.messageId,
+        emailReferences: effective.emailThread?.references,
+      });
+    } catch (e) {
+      console.error('Failed to sync sent budget to DB:', e);
+      // El cliente ya recibió el presupuesto, así que esto no se puede deshacer.
+      // Lo que sí se puede es NO limpiar el formulario: mientras siga en
+      // pantalla hay de dónde reintentar el guardado.
+      showToast.error(
+        'El presupuesto se envió, pero no se pudo guardar en la base. ' +
+        'No lo limpies: reintentá el envío o avisá, o se pierde el detalle.'
+      );
       return;
     }
-    setValidationErrors([]);
-    setPendingAction('email');
+
+    showToast.success('Presupuesto enviado y archivado como pendiente');
+    // Slight delay so the user sees the success state before the form clears
+    setTimeout(() => {
+      resetBudget();
+      setWorkflowResult(null);
+      setWorkflowState(createInitialWorkflowState());
+    }, 1500);
   };
 
   // Execute the workflow after user confirms in the preview modal
@@ -199,6 +273,10 @@ export function DeliveryPanel() {
       }
     }
 
+    // El reintento reusa exactamente esto: el número reservado y el nombre de
+    // archivo con el que se generó el PDF.
+    lastSendRef.current = { action: pendingAction, budget: budgetToSend, settings: effective };
+
     const result = await runDeliveryWorkflow(
       budgetToSend,
       effective,
@@ -207,71 +285,70 @@ export function DeliveryPanel() {
 
     setWorkflowResult(result);
 
-    if (pendingAction === 'full' && result.success) {
-      // Archive sent budget as "pending" and clear form for next budget
-      const sentAt = new Date().toISOString();
-      try {
-        saveBudget({
-          ...budgetToSend,
-          status: 'pending',
-          sentAt,
-        });
-      } catch (e) {
-        console.error('Failed to archive sent budget:', e);
-      }
-      // Persist to DB so the budget is accessible from any device, including
-      // the Drive link so the file can be reopened from the history page.
-      syncSentBudgetToDb(budgetToSend, {
-        budgetType: 'reparacion',
-        status: 'pending',
-        sentAt,
-        driveFileId: result.steps.drive.fileId,
-        driveWebViewLink: result.steps.drive.webViewLink,
-        fileName: effective.fileName,
-        fileFormat: 'pdf',
-        emailThreadId: effective.emailThread?.threadId,
-        emailMessageId: effective.emailThread?.messageId,
-        emailReferences: effective.emailThread?.references,
-      }).catch((e) => console.error('Failed to sync sent budget to DB:', e));
-      showToast.success('Presupuesto enviado y archivado como pendiente');
-      // Slight delay so the user sees the success state before the form clears
-      setTimeout(() => {
-        resetBudget();
-        setWorkflowResult(null);
-        setWorkflowState(createInitialWorkflowState());
-      }, 1500);
-    } else if (pendingAction === 'full' && result.steps.generate.success && !budget.sentAt) {
-      // Éxito parcial en un presupuesto nuevo: el archivo salió pero un paso falló,
-      // así que se refresca el número para que el reintento no reutilice el mismo.
-      // Un presupuesto reabierto conserva el suyo: no se renumera nunca.
-      refreshBudgetNumber();
+    // La fila de la planilla queda con el número y sin los datos: hay que
+    // completarla a mano. Antes este fallo no dejaba ni un rastro en consola.
+    if (!result.steps.sheets.success) {
+      showToast.warning(
+        `No se registró en la planilla: ${result.steps.sheets.error}. ` +
+        `Completá a mano la fila del Nº ${budgetToSend.meta.number}.`
+      );
     }
+
+    if (pendingAction === 'full' && result.success) {
+      await finishSuccessfulSend(budgetToSend, effective, result.steps.drive);
+    }
+    // Éxito parcial: NO se renumera. El número ya quedó reclamado en la planilla
+    // por `reserveBudgetNumber` (escribe la columna A) y es el que lleva el PDF
+    // que se generó y la fila que registró el workflow. Moverlo dejaba el número
+    // en pantalla distinto del que el cliente ya tiene en el archivo, y un
+    // segundo envío reserva uno nuevo igual: no hacía falta para nada.
   };
-  
+
   // Retry a failed step
   const handleRetry = async (stepId: 'drive' | 'email') => {
-    if (!workflowResult?.generatedFile) return;
-    
+    const sent = lastSendRef.current;
+    if (!workflowResult?.generatedFile || !sent) return;
+
     const result = await retryWorkflowStep(
       stepId,
-      budget,
-      settings,
+      sent.budget,
+      sent.settings,
       workflowResult.generatedFile,
       (state) => setWorkflowState(state)
     );
-    
-    if (result.success) {
-      // Update the result to reflect success
-      setWorkflowResult(prev => prev ? {
-        ...prev,
-        steps: {
-          ...prev.steps,
-          [stepId]: { success: true, skipped: false },
-        },
-        partialSuccess: false,
-        success: true,
-        summary: 'Proceso completado exitosamente',
-      } : null);
+
+    if (!result.success) return;
+
+    const steps: DeliveryWorkflowResult['steps'] =
+      stepId === 'drive'
+        ? {
+            ...workflowResult.steps,
+            drive: {
+              success: true,
+              skipped: false,
+              fileId: result.fileId,
+              webViewLink: result.webViewLink,
+            },
+          }
+        : {
+            ...workflowResult.steps,
+            email: { success: true, skipped: false, messageId: result.messageId },
+          };
+
+    // Un paso puede salir bien y el otro seguir fallando: antes cualquier
+    // reintento exitoso marcaba todo el proceso como completado.
+    const done = isDeliveryComplete(steps);
+
+    setWorkflowResult(prev => prev ? {
+      ...prev,
+      steps,
+      partialSuccess: !done,
+      success: done,
+      summary: done ? 'Proceso completado exitosamente' : prev.summary,
+    } : null);
+
+    if (done && sent.action === 'full') {
+      await finishSuccessfulSend(sent.budget, sent.settings, steps.drive);
     }
   };
   
@@ -301,7 +378,10 @@ export function DeliveryPanel() {
       }
       const body: Record<string, unknown> = { signature: sigText };
       if (base64 !== undefined) { body.signatureFileBase64 = base64; body.signatureFileName = fileName; }
-      const res = await fetch(`/api/sellers/${budget.meta.sellerId}`, {
+      // La empresa va en la query: cada empresa tiene su propio Elías/Pablo/
+      // Natalia y la ruta filtra por id Y por empresa para no pisar al homónimo.
+      const url = `/api/sellers/${budget.meta.sellerId}?companyId=${encodeURIComponent(budget.companyId)}`;
+      const res = await fetch(url, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

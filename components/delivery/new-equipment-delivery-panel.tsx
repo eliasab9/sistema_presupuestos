@@ -79,7 +79,7 @@ function getStepDisplay(step: DeliveryStep) {
 }
 
 export function NewEquipmentDeliveryPanel() {
-  const { budget, setMeta, refreshBudgetNumber, resetBudget } = useNewEquipment();
+  const { budget, setMeta, resetBudget } = useNewEquipment();
   const company = COMPANIES[budget.companyId];
 
   const [settings, setSettings] = useState<DeliverySettings>(() => getDefaultDeliverySettings());
@@ -182,17 +182,44 @@ export function NewEquipmentDeliveryPanel() {
 
     const result = await runDeliveryWorkflowInternal(effective, budgetToSend);
     setWorkflowResult(result);
+
+    // La fila de la planilla queda con el número y sin los datos: hay que
+    // completarla a mano. Antes este fallo no dejaba ni un rastro en consola.
+    if (!result.steps.sheets.success) {
+      toast.warning(
+        `No se registró en la planilla: ${result.steps.sheets.error}. ` +
+        `Completá a mano la fila del Nº ${budgetToSend.meta.number}.`
+      );
+    }
+
     if (result.success) {
       const sentAt = new Date().toISOString();
-      syncSentBudgetToDb(budgetToSend, {
-        budgetType: 'equipo_nuevo',
-        status: 'pending',
-        sentAt,
-        driveFileId: result.steps.drive.fileId,
-        driveWebViewLink: result.steps.drive.webViewLink,
-        fileName: effective.fileName,
-        fileFormat: 'pdf',
-      }).catch((e) => console.error('Failed to sync sent equipo_nuevo budget to DB:', e));
+      let persisted = true;
+      try {
+        await syncSentBudgetToDb(budgetToSend, {
+          budgetType: 'equipo_nuevo',
+          status: 'pending',
+          sentAt,
+          driveFileId: result.steps.drive.fileId,
+          driveWebViewLink: result.steps.drive.webViewLink,
+          fileName: effective.fileName,
+          fileFormat: 'pdf',
+        });
+      } catch (e) {
+        console.error('Failed to sync sent equipo_nuevo budget to DB:', e);
+        persisted = false;
+      }
+
+      if (!persisted) {
+        // El cliente ya recibió el presupuesto: no se puede deshacer. Lo que sí
+        // se puede es NO limpiar el formulario, que es lo único que queda del
+        // detalle si el guardado no entró.
+        toast.error(
+          'El presupuesto se envió, pero no se pudo guardar en la base. ' +
+          'No lo limpies: reintentá el envío o avisá, o se pierde el detalle.'
+        );
+        return;
+      }
 
       toast.success('Presupuesto enviado y archivado como pendiente');
       // El próximo presupuesto arranca limpio: antes quedaban cargados los
@@ -203,12 +230,12 @@ export function NewEquipmentDeliveryPanel() {
         setWorkflowResult(null);
         setWorkflowState(createInitialWorkflowState());
       }, 1500);
-    } else if (result.steps.generate.success && !budget.sentAt) {
-      // Éxito parcial: el archivo salió pero algún paso falló, así que se
-      // refresca el número para que el reintento no reutilice el mismo. Un
-      // presupuesto reabierto conserva el suyo: no se renumera nunca.
-      refreshBudgetNumber();
     }
+    // Éxito parcial: NO se renumera. El número ya quedó reclamado en la planilla
+    // por `reserveBudgetNumber` (escribe la columna A) y es el que lleva el PDF
+    // que se generó y la fila que registró el workflow. Moverlo dejaba el número
+    // en pantalla distinto del que el cliente ya tiene en el archivo, y un
+    // segundo envío reserva uno nuevo igual: no hacía falta para nada.
   };
 
   const runDeliveryWorkflowInternal = async (
@@ -250,7 +277,10 @@ export function NewEquipmentDeliveryPanel() {
       }
       const body: Record<string, unknown> = { signature: sigText };
       if (base64 !== undefined) { body.signatureFileBase64 = base64; body.signatureFileName = fileName; }
-      const res = await fetch(`/api/sellers/${budget.meta.sellerId}`, {
+      // La empresa va en la query: cada empresa tiene su propio Elías/Pablo/
+      // Natalia y la ruta filtra por id Y por empresa para no pisar al homónimo.
+      const url = `/api/sellers/${budget.meta.sellerId}?companyId=${encodeURIComponent(budget.companyId)}`;
+      const res = await fetch(url, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

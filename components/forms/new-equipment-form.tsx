@@ -388,7 +388,9 @@ export function NewEquipmentForm() {
   };
 
   const handleDeleteCustomEquipType = async (ct: CustomEquipmentType) => {
-    await fetch(`/api/equipment-types/${ct.id}`, { method: 'DELETE' });
+    await fetch(`/api/equipment-types/${ct.id}?companyId=${encodeURIComponent(budget.companyId)}`, {
+      method: 'DELETE',
+    });
     setCustomEquipTypes(prev => prev.filter(t => t.id !== ct.id));
   };
 

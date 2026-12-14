@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { budgets } from '@/lib/db/schema';
 import { and, eq, ne, desc } from 'drizzle-orm';
+import { parseJsonBody } from '@/lib/api/validation';
+import { budgetPostSchema, type BudgetPostBody } from './schema';
 import type { Budget } from '@/types/budget';
 
 /**
@@ -43,8 +45,10 @@ export async function GET(request: Request) {
  *   - items?, subtotalItems?: only for equipo_nuevo
  */
 export async function POST(request: Request) {
-  const body = await request.json();
-  const row = clientBudgetToRow(body);
+  const parsed = await parseJsonBody(request, budgetPostSchema);
+  if (!parsed.ok) return parsed.response;
+
+  const row = clientBudgetToRow(parsed.data);
 
   // Upsert by id (the client controls the id)
   const [saved] = await db
@@ -66,17 +70,17 @@ function toNumeric(n: unknown): string {
   return (Number.isFinite(v) ? v : 0).toString();
 }
 
-function clientBudgetToRow(b: Record<string, unknown>) {
+function clientBudgetToRow(b: BudgetPostBody) {
   const meta = (b.meta ?? {}) as Record<string, unknown>;
   const customer = (b.customer ?? {}) as Record<string, unknown>;
 
   return {
-    id: b.id as string,
-    companyId: b.companyId as string,
-    budgetType: (b.budgetType as string) || 'reparacion',
+    id: b.id,
+    companyId: b.companyId,
+    budgetType: b.budgetType || 'reparacion',
 
-    status: (b.status as string) || 'pending',
-    sentAt: b.sentAt ? new Date(b.sentAt as string) : new Date(),
+    status: b.status || 'pending',
+    sentAt: b.sentAt ? new Date(b.sentAt) : new Date(),
 
     number: (meta.number as string) || '',
     date: (meta.date as string) || new Date().toISOString().slice(0, 10),
@@ -105,12 +109,12 @@ function clientBudgetToRow(b: Record<string, unknown>) {
     totalTax: toNumeric(b.totalTax),
     totalFinal: toNumeric(b.totalFinal),
 
-    allSections: (b.allSections as unknown[]) ?? [],
-    items: (b.items as unknown[]) ?? [],
-    taxes: (b.taxes as unknown[]) ?? [],
+    allSections: b.allSections ?? [],
+    items: b.items ?? [],
+    taxes: b.taxes ?? [],
 
     // Sólo equipo_nuevo manda este flag; una reparación lo deja en NULL.
-    showTotal: typeof b.showTotal === 'boolean' ? b.showTotal : null,
+    showTotal: b.showTotal ?? null,
 
     driveFileId: (b.driveFileId as string) ?? null,
     driveWebViewLink: (b.driveWebViewLink as string) ?? null,

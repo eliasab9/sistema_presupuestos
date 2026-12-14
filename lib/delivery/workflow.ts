@@ -89,6 +89,24 @@ export function validateDeliverySettings(
 }
 
 /**
+ * ¿Están cumplidos (o omitidos a propósito) los tres pasos del envío?
+ *
+ * La planilla queda afuera: es un registro interno y no define si el
+ * presupuesto le llegó al cliente.
+ *
+ * Lo comparten el workflow y el reintento. El reintento lo necesita porque
+ * marcaba el proceso como completo con que saliera bien SU paso: reintentar
+ * Drive con el correo todavía fallado dejaba el presupuesto dado por enviado.
+ */
+export function isDeliveryComplete(steps: DeliveryWorkflowResult['steps']): boolean {
+  return (
+    steps.generate.success &&
+    (steps.drive.success || steps.drive.skipped) &&
+    (steps.email.success || steps.email.skipped)
+  );
+}
+
+/**
  * Update a step in the workflow state
  */
 function updateStep(
@@ -132,6 +150,7 @@ export async function runDeliveryWorkflow(
     partialSuccess: false,
     steps: {
       generate: { success: false },
+      sheets: { success: false },
       drive: { success: false, skipped: !settings.saveToDrive },
       email: { success: false, skipped: !settings.sendEmail },
     },
@@ -178,14 +197,6 @@ export async function runDeliveryWorkflow(
         message: `Archivo generado: ${settings.fileName}`,
       });
       notify(state);
-
-      // Registrar en Google Sheets (no bloquea si falla)
-      if (adapters?.registerInSheets) {
-        await adapters.registerInSheets();
-      } else {
-        await registerRepairBudgetInSheets(budget as Budget);
-      }
-      
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Error al generar el archivo';
       result.steps.generate.error = errorMessage;
@@ -203,9 +214,28 @@ export async function runDeliveryWorkflow(
       notify(state);
       return result;
     }
-    
+
     // ========================================
-    // STEP 2: Save to Google Drive
+    // STEP 2: Register in Google Sheets
+    // ========================================
+    // La planilla es un registro interno: si falla, el presupuesto igual tiene
+    // que llegarle al cliente. El registro ahora lanza cuando la planilla lo
+    // rechaza, así que NO puede compartir el try de generación: ahí abortaría
+    // Drive y el correo, y encima le echaría la culpa al PDF.
+    try {
+      if (adapters?.registerInSheets) {
+        await adapters.registerInSheets();
+      } else {
+        await registerRepairBudgetInSheets(budget as Budget);
+      }
+      result.steps.sheets.success = true;
+    } catch (error) {
+      result.steps.sheets.error =
+        error instanceof Error ? error.message : 'Error al registrar en la planilla';
+    }
+
+    // ========================================
+    // STEP 3: Save to Google Drive
     // ========================================
     if (settings.saveToDrive) {
       state = updateStep(state, 'drive', {
@@ -276,7 +306,7 @@ export async function runDeliveryWorkflow(
     }
     
     // ========================================
-    // STEP 3: Send email
+    // STEP 4: Send email
     // ========================================
     if (settings.sendEmail) {
       state = updateStep(state, 'email', {
@@ -356,22 +386,17 @@ export async function runDeliveryWorkflow(
     // ========================================
     // Build summary
     // ========================================
+    // La planilla queda afuera del conteo a propósito: es un registro interno y
+    // no define si el presupuesto llegó al cliente. Se avisa en el resumen.
     const successCount = [
       result.steps.generate.success,
       result.steps.drive.success || result.steps.drive.skipped,
       result.steps.email.success || result.steps.email.skipped,
     ].filter(Boolean).length;
-    
-    const totalSteps = 3;
-    const activeSteps = [
-      true, // generate always runs
-      settings.saveToDrive,
-      settings.sendEmail,
-    ].filter(Boolean).length;
-    
-    result.success = successCount === totalSteps;
-    result.partialSuccess = successCount > 0 && successCount < totalSteps;
-    
+
+    result.success = isDeliveryComplete(result.steps);
+    result.partialSuccess = !result.success && successCount > 0;
+
     if (result.success) {
       result.summary = 'Proceso completado exitosamente';
     } else if (result.partialSuccess) {
@@ -382,6 +407,10 @@ export async function runDeliveryWorkflow(
       result.summary = `Proceso parcial. Falló: ${failedSteps.join(', ')}`;
     } else {
       result.summary = 'El proceso falló';
+    }
+
+    if (!result.steps.sheets.success) {
+      result.summary += ` — No se registró en la planilla: ${result.steps.sheets.error}`;
     }
     
   } finally {
@@ -395,6 +424,10 @@ export async function runDeliveryWorkflow(
 
 /**
  * Retry a failed step in the workflow
+ *
+ * Devuelve también los datos del paso (el archivo de Drive, el Message-ID del
+ * correo): el reintento que completa el proceso termina guardándose en la base
+ * igual que un envío de una, y ahí el link de Drive hace falta.
  */
 export async function retryWorkflowStep(
   stepId: 'drive' | 'email',
@@ -402,7 +435,13 @@ export async function retryWorkflowStep(
   settings: DeliverySettings,
   generatedFile: GeneratedBudgetFile,
   onProgress?: WorkflowProgressCallback
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{
+  success: boolean;
+  error?: string;
+  fileId?: string;
+  webViewLink?: string;
+  messageId?: string;
+}> {
   if (stepId === 'drive') {
     const company = COMPANIES[budget.companyId];
     const rootFolderId = settings.driveDestination.rootFolder || company.driveFolderId;
@@ -412,7 +451,12 @@ export async function retryWorkflowStep(
       settings.fileName,
       rootFolderId
     );
-    return { success: result.success, error: result.error };
+    return {
+      success: result.success,
+      error: result.error,
+      fileId: result.fileId,
+      webViewLink: result.webViewLink,
+    };
   }
   
   if (stepId === 'email') {
@@ -434,8 +478,8 @@ export async function retryWorkflowStep(
       sigImage,
       settings.emailThread
     );
-    return { success: result.success, error: result.error };
+    return { success: result.success, error: result.error, messageId: result.messageId };
   }
-  
+
   return { success: false, error: 'Paso no válido para reintentar' };
 }

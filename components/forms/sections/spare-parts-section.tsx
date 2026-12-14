@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Package, Plus, Trash2 } from 'lucide-react';
-import { formatARS, calculateSealPrice, calculateCapacitorPrice } from '@/lib/pricing/calculations';
+import { formatARS, calculateSealPrice, calculateCapacitorPrice, priceFromUSD } from '@/lib/pricing/calculations';
 import type { SparePartItem } from '@/types/budget';
 import {
   Select,
@@ -67,9 +67,8 @@ export function SparePartsSection() {
     if (!description.trim()) return;
     
     const quantity = Number(newQuantity) || 1;
-    const subtotalARS = Math.round((priceUSD / 0.65) * meta.exchangeRate * quantity);
-    const formula = `U$S ${priceUSD.toFixed(2)} / 0,65 × TC ${meta.exchangeRate} × ${quantity}`;
-    
+    const { subtotalARS, formula } = priceFromUSD(priceUSD, meta.exchangeRate, quantity);
+
     const newItem: SparePartItem = {
       id: crypto.randomUUID(),
       description: description.trim(),
@@ -93,12 +92,11 @@ export function SparePartsSection() {
     
     const newQuantity = updates.quantity ?? item.quantity;
     const newPriceUSD = updates.unitPriceUSD ?? item.unitPriceUSD;
-    
-    // Recalculate subtotal
-    const subtotalARS = Math.round((newPriceUSD / 0.65) * meta.exchangeRate * newQuantity);
-    const formula = `U$S ${newPriceUSD.toFixed(2)} / 0,65 × TC ${meta.exchangeRate} × ${newQuantity}`;
-    
-    updateSparePart(id, { ...updates, subtotalARS, formula });
+
+    updateSparePart(id, {
+      ...updates,
+      ...priceFromUSD(newPriceUSD, meta.exchangeRate, newQuantity),
+    });
   };
 
   return (

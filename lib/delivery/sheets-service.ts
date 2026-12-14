@@ -79,51 +79,70 @@ function buildNewEquipmentMerchandise(budget: NewEquipmentBudget): string {
 }
 
 /**
- * Registra un presupuesto de REPARACIÓN en la hoja de cálculo.
- * No lanza excepción — fallo no bloquea el workflow.
+ * POST a /api/sheets/register, mirando la respuesta.
+ *
+ * Antes cada registro hacía `await fetch(...)` dentro de un try que sólo
+ * logueaba: como `fetch` no rechaza por un 500, un `invalid_grant` o un rechazo
+ * de Zod se descartaban **sin una sola línea en la consola**. La fila quedaba
+ * con el número reservado en la columna A y las columnas B–I vacías para
+ * siempre, y nadie se enteraba. Si la planilla rechaza el registro, se lanza:
+ * qué hacer con eso lo decide quien llama, no esta función.
  */
-export async function registerRepairBudgetInSheets(budget: Budget): Promise<void> {
-  try {
-    await fetch('/api/sheets/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyId:    budget.companyId,
-        budgetNumber: budget.meta.number,
-        clientName:   budget.customer.name ?? '',
-        budgetDate:   budget.meta.date ?? '',
-        pideNumber:   budget.meta.pideNumber ?? '',
-        merchandise:  buildRepairMerchandise(budget),
-        responsable:  budget.meta.responsable ?? 'Elías',
-      }),
-    });
-  } catch (e) {
-    console.warn('[Sheets] registerRepairBudgetInSheets error:', e);
+async function postSheetRegistration(payload: {
+  companyId:    string;
+  budgetNumber: string;
+  clientName:   string;
+  budgetDate:   string;
+  pideNumber:   string;
+  merchandise:  string;
+  responsable:  string;
+}): Promise<void> {
+  const res = await fetch('/api/sheets/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    // Un redirect a /login responde 200 y `res.ok` daría true.
+    redirect: 'manual',
+    body: JSON.stringify(payload),
+  });
+  if (res.type === 'opaqueredirect') {
+    throw new Error('Sesión vencida al registrar en la planilla');
+  }
+  const data = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error ?? `La planilla respondió ${res.status}`);
   }
 }
 
 /**
+ * Registra un presupuesto de REPARACIÓN en la hoja de cálculo.
+ * Lanza si la planilla rechaza el registro.
+ */
+export async function registerRepairBudgetInSheets(budget: Budget): Promise<void> {
+  await postSheetRegistration({
+    companyId:    budget.companyId,
+    budgetNumber: budget.meta.number,
+    clientName:   budget.customer.name ?? '',
+    budgetDate:   budget.meta.date ?? '',
+    pideNumber:   budget.meta.pideNumber ?? '',
+    merchandise:  buildRepairMerchandise(budget),
+    responsable:  budget.meta.responsable ?? 'Elías',
+  });
+}
+
+/**
  * Registra un presupuesto de EQUIPO NUEVO en la hoja de cálculo.
- * No lanza excepción — fallo no bloquea el workflow.
+ * Lanza si la planilla rechaza el registro.
  */
 export async function registerNewEquipmentBudgetInSheets(
   budget: NewEquipmentBudget
 ): Promise<void> {
-  try {
-    await fetch('/api/sheets/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        companyId:    budget.companyId,
-        budgetNumber: budget.meta.number,
-        clientName:   budget.customer.name ?? '',
-        budgetDate:   budget.meta.date ?? '',
-        pideNumber:   budget.meta.pideNumber ?? '',
-        merchandise:  buildNewEquipmentMerchandise(budget),
-        responsable:  budget.meta.responsable ?? 'Elías',
-      }),
-    });
-  } catch (e) {
-    console.warn('[Sheets] registerNewEquipmentBudgetInSheets error:', e);
-  }
+  await postSheetRegistration({
+    companyId:    budget.companyId,
+    budgetNumber: budget.meta.number,
+    clientName:   budget.customer.name ?? '',
+    budgetDate:   budget.meta.date ?? '',
+    pideNumber:   budget.meta.pideNumber ?? '',
+    merchandise:  buildNewEquipmentMerchandise(budget),
+    responsable:  budget.meta.responsable ?? 'Elías',
+  });
 }

@@ -22,12 +22,24 @@ export async function fetchSentBudgets(companyId: CompanyId): Promise<SentBudget
 }
 
 /**
+ * Las rutas de un presupuesto suelto exigen la empresa: filtran por id Y por
+ * empresa, así que sin `companyId` responden 400 y con el de la otra empresa,
+ * 404. Es lo que evita que BEMEC lea o borre presupuestos de BAMORE.
+ */
+function scopedPath(id: string, companyId: CompanyId): string {
+  return `/api/budgets/${encodeURIComponent(id)}?companyId=${encodeURIComponent(companyId)}`;
+}
+
+/**
  * Fetch a single budget by id. Returns the raw DB row (snake_case column names
  * mapped by Drizzle to camelCase), which carries everything needed to rehydrate
  * either a reparación or equipo_nuevo budget for editing.
  */
-export async function fetchBudgetById(id: string): Promise<Record<string, unknown> | null> {
-  const res = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { cache: 'no-store' });
+export async function fetchBudgetById(
+  id: string,
+  companyId: CompanyId
+): Promise<Record<string, unknown> | null> {
+  const res = await fetch(scopedPath(id, companyId), { cache: 'no-store' });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`fetchBudgetById ${res.status}`);
   return res.json();
@@ -48,8 +60,12 @@ interface SyncOptions {
 }
 
 /**
- * Upsert a sent budget into the DB. Fire-and-forget friendly — callers can
- * await but the UI should not block on this.
+ * Upsert a sent budget into the DB.
+ *
+ * NO es fire-and-forget: es el único lugar donde queda el detalle de un
+ * presupuesto ya enviado al cliente. Si falla y el formulario se limpia, el
+ * presupuesto se pierde salvo que esté en el localStorage de esa máquina. Hay
+ * que esperarla y avisar.
  */
 export async function syncSentBudgetToDb(
   budget: Budget | NewEquipmentBudget | Record<string, unknown>,
@@ -71,13 +87,22 @@ export async function syncSentBudgetToDb(
   const res = await fetch('/api/budgets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    // Un redirect no es un guardado: si la sesión venció y el proxy manda a
+    // /login, seguirlo devuelve el HTML del login con 200 y `res.ok` da true.
+    // `manual` lo deja como respuesta opaca y acá abajo se detecta.
+    redirect: 'manual',
     body: JSON.stringify(payload),
   });
+  if (res.type === 'opaqueredirect') throw new Error('syncSentBudgetToDb redirect (sesión vencida)');
   if (!res.ok) throw new Error(`syncSentBudgetToDb ${res.status}`);
 }
 
-export async function updateBudgetStatusInDb(id: string, status: BudgetStatus): Promise<void> {
-  const res = await fetch(`/api/budgets/${encodeURIComponent(id)}`, {
+export async function updateBudgetStatusInDb(
+  id: string,
+  status: BudgetStatus,
+  companyId: CompanyId
+): Promise<void> {
+  const res = await fetch(scopedPath(id, companyId), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status }),
@@ -85,7 +110,7 @@ export async function updateBudgetStatusInDb(id: string, status: BudgetStatus): 
   if (!res.ok) throw new Error(`updateBudgetStatusInDb ${res.status}`);
 }
 
-export async function deleteBudgetFromDb(id: string): Promise<void> {
-  const res = await fetch(`/api/budgets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deleteBudgetFromDb(id: string, companyId: CompanyId): Promise<void> {
+  const res = await fetch(scopedPath(id, companyId), { method: 'DELETE' });
   if (!res.ok) throw new Error(`deleteBudgetFromDb ${res.status}`);
 }

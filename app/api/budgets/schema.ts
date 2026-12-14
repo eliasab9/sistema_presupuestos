@@ -1,0 +1,61 @@
+import { z } from 'zod';
+import { companyIdSchema } from '@/lib/api/validation';
+
+/**
+ * Cuerpos de `POST /api/budgets` y `PATCH /api/budgets/:id`. Están juntos acá
+ * porque comparten el enum de estado y el formato de fecha.
+ */
+
+/** 'draft' no lo manda el cliente, pero es el default de la columna. */
+const budgetStatusSchema = z.enum(['draft', 'pending', 'approved']);
+
+/**
+ * Cualquier cosa que `Date` sepa interpretar. Sin esto, un `sentAt` basura
+ * llega como Invalid Date al INSERT y la ruta contesta 500.
+ */
+const isoDateString = z
+  .string()
+  .refine((s) => !Number.isNaN(Date.parse(s)), 'no es una fecha válida');
+
+/**
+ * Del presupuesto se validan la identidad y los enums; el resto del cuerpo pasa
+ * tal cual (`passthrough`) porque `clientBudgetToRow` ya normaliza campo por
+ * campo lo que entra a cada columna.
+ */
+export const budgetPostSchema = z
+  .object({
+    /**
+     * El id lo genera el cliente (`crypto.randomUUID()`) y es el target del
+     * upsert: sin id, `onConflictDoUpdate` no encuentra conflicto nunca y cada
+     * reenvío del mismo presupuesto dejaría una fila nueva.
+     */
+    id: z.string().uuid('el id del presupuesto tiene que ser un UUID'),
+    /** NOT NULL en la base y es lo único que separa a las dos empresas. */
+    companyId: companyIdSchema,
+    budgetType: z.enum(['reparacion', 'equipo_nuevo']).optional(),
+    status: budgetStatusSchema.optional(),
+    sentAt: isoDateString.optional(),
+    // Van a columnas jsonb: si llegara un string se guardaría un string, y el
+    // presupuesto reventaría recién al reabrirlo.
+    allSections: z.array(z.unknown()).optional(),
+    items: z.array(z.unknown()).optional(),
+    taxes: z.array(z.unknown()).optional(),
+    showTotal: z.boolean().optional(),
+  })
+  .passthrough();
+
+export type BudgetPostBody = z.infer<typeof budgetPostSchema>;
+
+/**
+ * PATCH parcial: hoy lo usa el historial para cambiar el estado, y queda
+ * preparado para colgar los datos del archivo de Drive. El schema ES la
+ * whitelist — lo que no está acá no se toca, y las claves de más se descartan.
+ */
+export const budgetPatchSchema = z.object({
+  status: budgetStatusSchema.optional(),
+  sentAt: isoDateString.nullish(),
+  driveFileId: z.string().nullish(),
+  driveWebViewLink: z.string().nullish(),
+  fileName: z.string().nullish(),
+  fileFormat: z.enum(['pdf', 'docx']).nullish(),
+});

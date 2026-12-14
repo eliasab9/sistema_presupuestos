@@ -161,7 +161,7 @@ export function CustomerManager({ company, onSelectCustomer, onNewBudgetWithoutC
   };
 
   const handleDelete = async (id: string) => {
-    await deleteCustomer(id);
+    await deleteCustomer(id, company.id);
     loadCustomers();
     setDeleteConfirmId(null);
     toast.success('Cliente eliminado');

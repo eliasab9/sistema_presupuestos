@@ -6,13 +6,77 @@ import {
   USD_FACTOR,
 } from './data';
 import type {
+  Budget,
   EquipmentType,
   LaborItem,
   LaborWorkType,
   BearingItem,
   SparePartItem,
+  RepairSection,
   NewEquipmentIvaRate,
 } from '@/types/budget';
+
+/** `0,65`: el markup se imprime con coma, como lo lee el cliente. */
+const USD_FACTOR_LABEL = USD_FACTOR.toString().replace('.', ',');
+
+/**
+ * Cotiza un precio en dólares a pesos: `(USD / USD_FACTOR) × TC × cantidad`.
+ *
+ * Es el ÚNICO lugar donde vive la fórmula. El `0.65` estaba escrito a mano en
+ * cinco archivos (rodamientos, repuestos, mecanizados y el repricing del TC),
+ * así que actualizar el markup habría dejado precios distintos según si el ítem
+ * se acababa de agregar o se había editado — en el mismo presupuesto.
+ */
+export function priceFromUSD(
+  unitPriceUSD: number,
+  exchangeRate: number,
+  quantity: number
+): { subtotalARS: number; formula: string } {
+  return {
+    subtotalARS: Math.round((unitPriceUSD / USD_FACTOR) * exchangeRate * quantity),
+    formula: `U$S ${unitPriceUSD.toFixed(2)} / ${USD_FACTOR_LABEL} × TC ${exchangeRate} × ${quantity}`,
+  };
+}
+
+/** ¿Hay algún ítem cuyo precio derive del dólar? */
+function hasUSDPricedItems(budget: Budget): boolean {
+  // El equipo activo todavía no está volcado a `allSections`, así que hay que
+  // mirar los dos lados. Para un booleano no molesta que se repitan.
+  const anyUSD = (g: Partial<RepairSection>) =>
+    (g.bearings ?? []).some(b => b.unitCostUSD > 0) ||
+    (g.spareParts ?? []).some(s => s.unitPriceUSD > 0) ||
+    (g.machining ?? []).some(m => (m.unitPriceUSD ?? 0) > 0);
+
+  const active = {
+    bearings: budget.bearings,
+    spareParts: budget.spareParts,
+    machining: budget.machining,
+  };
+  return anyUSD(active) || budget.allSections.some(anyUSD);
+}
+
+/**
+ * Errores de precio que tienen que frenar un envío.
+ *
+ * `validateDeliverySettings` valida nombre de archivo, mail, asunto, cuerpo y
+ * carpeta — nunca la plata. Y el TC arranca en 0: agregar un rodamiento antes de
+ * tipearlo lo cotiza en $ 0 y el renglón sale en cero en el PDF que firma el
+ * cliente. Un presupuesto de reparación sin importe no es un caso de uso.
+ */
+export function validateBudgetPricing(budget: Budget): string[] {
+  const errors: string[] = [];
+
+  if (hasUSDPricedItems(budget) && budget.meta.exchangeRate <= 0) {
+    errors.push(
+      'El tipo de cambio es 0 y hay ítems cotizados en dólares: se imprimirían en $ 0'
+    );
+  }
+  if (budget.subtotalGeneral <= 0) {
+    errors.push('El presupuesto no tiene importe: revisá los precios antes de enviarlo');
+  }
+
+  return errors;
+}
 
 /**
  * Find the closest labor pricing for a given HP
@@ -86,7 +150,6 @@ export function getBearingPriceUSD(code: string): number {
 
 /**
  * Calculate bearing price in ARS
- * Formula: (priceUSD / 0.65) * exchangeRate * quantity
  */
 export function calculateBearingPrice(
   code: string,
@@ -94,15 +157,11 @@ export function calculateBearingPrice(
   exchangeRate: number
 ): { unitCostUSD: number; subtotalARS: number; formula: string } {
   const unitCostUSD = getBearingPriceUSD(code);
-  const subtotalARS = Math.round((unitCostUSD / USD_FACTOR) * exchangeRate * quantity);
-  const formula = `U$S ${unitCostUSD.toFixed(2)} / ${USD_FACTOR} × TC ${exchangeRate} × ${quantity}`;
-  
-  return { unitCostUSD, subtotalARS, formula };
+  return { unitCostUSD, ...priceFromUSD(unitCostUSD, exchangeRate, quantity) };
 }
 
 /**
  * Calculate seal price in ARS
- * Formula: (priceUSD / 0.65) * exchangeRate * quantity
  */
 export function calculateSealPrice(
   diameterMM: number,
@@ -112,10 +171,7 @@ export function calculateSealPrice(
 ): { unitPriceUSD: number; subtotalARS: number; formula: string } {
   // For now, all ceramic compact seals have the same price
   const unitPriceUSD = CERAMIC_SEAL_COMPACT_PRICE_USD;
-  const subtotalARS = Math.round((unitPriceUSD / USD_FACTOR) * exchangeRate * quantity);
-  const formula = `U$S ${unitPriceUSD.toFixed(2)} / ${USD_FACTOR} × TC ${exchangeRate} × ${quantity}`;
-  
-  return { unitPriceUSD, subtotalARS, formula };
+  return { unitPriceUSD, ...priceFromUSD(unitPriceUSD, exchangeRate, quantity) };
 }
 
 /**
@@ -128,10 +184,7 @@ export function calculateCapacitorPrice(
 ): { unitPriceUSD: number; subtotalARS: number; formula: string } {
   const capacitor = CAPACITOR_PRICING.find(c => c.microfarads === microfarads);
   const unitPriceUSD = capacitor?.priceUSD || 10; // Default to $10 USD
-  const subtotalARS = Math.round((unitPriceUSD / USD_FACTOR) * exchangeRate * quantity);
-  const formula = `U$S ${unitPriceUSD.toFixed(2)} / ${USD_FACTOR} × TC ${exchangeRate} × ${quantity}`;
-  
-  return { unitPriceUSD, subtotalARS, formula };
+  return { unitPriceUSD, ...priceFromUSD(unitPriceUSD, exchangeRate, quantity) };
 }
 
 /**

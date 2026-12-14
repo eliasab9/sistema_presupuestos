@@ -239,7 +239,7 @@ function BudgetApp() {
     try {
       let row: Record<string, unknown> | null = null;
       try {
-        row = await fetchBudgetById(budgetId);
+        row = await fetchBudgetById(budgetId, selectedCompanyId);
       } catch (e) {
         console.warn('fetchBudgetById failed, will try localStorage:', e);
       }
@@ -359,9 +359,18 @@ function BudgetApp() {
       }).catch((e) => console.error('Failed to sync exported DOCX to DB:', e));
       // Registrar en Sheets. Un presupuesto reabierto pisa su propia fila y
       // conserva su número; sólo los nuevos pasan al siguiente del contador.
-      registerRepairBudgetInSheets(budget).then(() => {
-        if (!budget.sentAt) refreshBudgetNumber();
-      });
+      registerRepairBudgetInSheets(budget)
+        .then(() => {
+          if (!budget.sentAt) refreshBudgetNumber();
+        })
+        .catch((e) => {
+          // El registro ahora lanza si la planilla rechaza: sin este catch sería
+          // una promesa rechazada sin dueño (el try/catch de abajo no la ve).
+          console.error('Failed to register budget in sheets:', e);
+          toast.warning(
+            `El DOCX se exportó, pero no se registró en la planilla: ${e instanceof Error ? e.message : e}`
+          );
+        });
       toast.success('Documento exportado correctamente');
     } catch (error) {
       console.error('Error exporting DOCX:', error);

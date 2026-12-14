@@ -122,6 +122,12 @@ export interface DeliveryWorkflowResult {
   partialSuccess: boolean;
   steps: {
     generate: { success: boolean; error?: string };
+    /**
+     * Registro en la planilla. Es un registro interno: si falla, el presupuesto
+     * igual tiene que llegarle al cliente, así que NO cuenta para `success` —
+     * pero hay que avisarlo o la fila queda a medias y nadie se entera.
+     */
+    sheets: { success: boolean; error?: string };
     drive: { success: boolean; skipped: boolean; error?: string; fileId?: string; webViewLink?: string };
     email: { success: boolean; skipped: boolean; error?: string; messageId?: string };
   };

@@ -2,8 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db, equipmentTypes } from '@/lib/db';
 import { eq, and } from 'drizzle-orm';
 import { createLogger } from '@/lib/logger';
+import { z } from 'zod';
+import { companyIdSchema, parseJsonBody } from '@/lib/api/validation';
 
 const log = createLogger('equipment-types');
+
+const equipmentTypeCreateSchema = z.object({
+  companyId: companyIdSchema,
+  budgetType: z.enum(['reparacion', 'equipo_nuevo']),
+  label: z.string().trim().min(1, 'el nombre del tipo de equipo es obligatorio'),
+});
 
 /** GET /api/equipment-types?companyId=bemec&budgetType=reparacion */
 export async function GET(req: NextRequest) {
@@ -27,20 +35,15 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/equipment-types — create a custom equipment type */
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const { companyId, budgetType, label } = body;
+  const parsed = await parseJsonBody(req, equipmentTypeCreateSchema);
+  if (!parsed.ok) return parsed.response;
 
-    if (!companyId || !budgetType || !label?.trim()) {
-      return NextResponse.json(
-        { error: 'companyId, budgetType, and label are required' },
-        { status: 400 }
-      );
-    }
+  try {
+    const { companyId, budgetType, label } = parsed.data;
 
     const [row] = await db
       .insert(equipmentTypes)
-      .values({ companyId, budgetType, label: label.trim() })
+      .values({ companyId, budgetType, label })
       .returning();
 
     log.info('Equipment type created', { id: row.id, companyId, budgetType });

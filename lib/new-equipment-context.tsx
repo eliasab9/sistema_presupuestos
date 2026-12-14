@@ -10,6 +10,7 @@ import type {
   Customer,
   TaxLine,
 } from '@/types/budget';
+import { roundBudgetMoney } from '@/types/budget';
 import { fetchNextBudgetNumber } from '@/lib/delivery/sheets-service';
 
 interface NewEquipmentContextType {
@@ -122,11 +123,24 @@ export function NewEquipmentProvider({ children }: { children: React.ReactNode }
   }, [refreshBudgetNumber]);
 
   const setMeta = useCallback((meta: Partial<BudgetMeta>) => {
-    setBudget(prev => ({
-      ...prev,
-      meta: { ...prev.meta, ...meta },
-      updatedAt: new Date().toISOString(),
-    }));
+    setBudget(prev => {
+      const next = { ...prev.meta, ...meta };
+      // ARS se imprime sin decimales y USD con dos: pasar de una moneda a la
+      // otra con precios ya cargados dejaría líneas que no suman el subtotal.
+      const items =
+        next.currency === prev.meta.currency
+          ? prev.items
+          : prev.items.map(item => {
+              const unitPriceARS = roundBudgetMoney(item.unitPriceARS, next.currency);
+              return {
+                ...item,
+                unitPriceARS,
+                subtotalARS: roundBudgetMoney(unitPriceARS * item.quantity, next.currency),
+              };
+            });
+
+      return { ...prev, meta: next, items, updatedAt: new Date().toISOString() };
+    });
   }, []);
 
   const setCustomer = useCallback((customer: Partial<Customer>) => {
@@ -165,8 +179,15 @@ export function NewEquipmentProvider({ children }: { children: React.ReactNode }
         if (item.id !== id) return item;
         
         const updated = { ...item, ...updates };
-        // Recalculate subtotal
-        updated.subtotalARS = updated.quantity * updated.unitPriceARS;
+        // El precio se guarda con la precisión con la que se imprime, y el
+        // subtotal es la multiplicación exacta de eso. Sin esto, la columna de
+        // P. Unit. no multiplicaba por la cantidad y las líneas no sumaban el
+        // SUBTOTAL — en el PDF que firma el cliente.
+        updated.unitPriceARS = roundBudgetMoney(updated.unitPriceARS, prev.meta.currency);
+        updated.subtotalARS = roundBudgetMoney(
+          updated.unitPriceARS * updated.quantity,
+          prev.meta.currency
+        );
         return updated;
       });
       

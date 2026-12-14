@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Hammer, Plus, Trash2 } from 'lucide-react';
-import { formatARS } from '@/lib/pricing/calculations';
+import { formatARS, priceFromUSD } from '@/lib/pricing/calculations';
 import { SHAFT_FILLING_PRICING, COVER_SLEEVE_PRICING } from '@/lib/pricing/data';
 import type { MachiningItem } from '@/types/budget';
 import {
@@ -35,36 +35,42 @@ export function MachiningSection() {
   const handleAddMachining = () => {
     let description = newDescription;
     let unitPrice = Number(newPrice) || 0;
-    
+    // Los de catálogo se cotizan en dólares. Guardar el origen es lo que después
+    // permite repreciarlos cuando cambia el TC.
+    let unitPriceUSD: number | undefined;
+
     if (selectedType === 'shaft_filling' && selectedSize) {
       const option = SHAFT_FILLING_PRICING.find(o => o.diameter.toString() === selectedSize);
       if (option) {
         description = `Rellenado de eje ø${option.diameter}mm (rod. ${option.bearing})`;
-        // Use USD price converted to ARS
-        unitPrice = Math.round((option.priceUSD / 0.65) * meta.exchangeRate);
+        unitPriceUSD = option.priceUSD;
+        unitPrice = priceFromUSD(option.priceUSD, meta.exchangeRate, 1).subtotalARS;
       }
     } else if (selectedType === 'cover_sleeve' && selectedSize) {
       const option = COVER_SLEEVE_PRICING.find(o => o.diameter.toString() === selectedSize);
       if (option) {
         description = `Encamisado de tapas ø${option.diameter}mm (rod. ${option.bearing})`;
-        // Use USD price converted to ARS
-        unitPrice = Math.round((option.priceUSD / 0.65) * meta.exchangeRate);
+        unitPriceUSD = option.priceUSD;
+        unitPrice = priceFromUSD(option.priceUSD, meta.exchangeRate, 1).subtotalARS;
       }
     }
-    
+
     if (!description.trim()) return;
-    
+
     const quantity = Number(newQuantity) || 1;
+    // El precio unitario ya está redondeado: el subtotal es la multiplicación
+    // exacta, así que las líneas impresas suman el subtotal impreso.
     const subtotalARS = unitPrice * quantity;
-    
+
     const newItem: MachiningItem = {
       id: crypto.randomUUID(),
       description: description.trim(),
       quantity,
       unitPriceARS: unitPrice,
+      unitPriceUSD,
       subtotalARS,
     };
-    
+
     addMachining(newItem);
     setSelectedType('');
     setSelectedSize('');
@@ -80,8 +86,16 @@ export function MachiningSection() {
     const newQuantity = updates.quantity ?? item.quantity;
     const newUnitPrice = updates.unitPriceARS ?? item.unitPriceARS;
     const subtotalARS = newUnitPrice * newQuantity;
-    
-    updateMachining(id, { ...updates, subtotalARS });
+
+    // Precio tipeado a mano: deja de derivar del dólar, así que un cambio de TC
+    // no tiene que pisarlo.
+    const priceEditedByHand = updates.unitPriceARS !== undefined;
+
+    updateMachining(id, {
+      ...updates,
+      ...(priceEditedByHand ? { unitPriceUSD: undefined } : {}),
+      subtotalARS,
+    });
   };
 
   const getSizeOptions = () => {
@@ -237,7 +251,8 @@ export function MachiningSection() {
         </div>
         
         <p className="text-xs text-muted-foreground">
-          Los precios de mecanizado son en ARS. Todos los valores son editables.
+          Los de catálogo se cotizan en U$S y se reprecian al cambiar el TC. Si editás
+          el precio en pesos, ese mecanizado queda fijo. Todos los valores son editables.
         </p>
       </CardContent>
     </Card>

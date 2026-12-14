@@ -34,7 +34,12 @@ interface CustomerSelectorProps {
   value: Partial<Customer>;
   onChange: (customer: Partial<Customer>) => void;
   onSaveCustomer?: (customer: Customer) => void;
-  companyId?: CompanyId;
+  /**
+   * Obligatorio: las rutas de un cliente suelto filtran por empresa, así que
+   * sin esto no se puede ni guardar ni editar. El único call site lo pasa
+   * siempre (`budget.companyId`).
+   */
+  companyId: CompanyId;
 }
 
 export function CustomerSelector({ value, onChange, onSaveCustomer, companyId }: CustomerSelectorProps) {

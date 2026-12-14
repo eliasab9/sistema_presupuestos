@@ -121,6 +121,14 @@ export interface MachiningItem {
   description: string;
   quantity: number;
   unitPriceARS: number;
+  /**
+   * Precio de catálogo en dólares, cuando el mecanizado salió de la lista
+   * (rellenado de eje / encamisado de tapas). Es lo único que permite
+   * repreciarlo al cambiar el TC: sin esto, cambiar el tipo de cambio dejaba el
+   * presupuesto con dos tipos de cambio adentro. Si el precio en pesos se edita
+   * a mano se borra — ese número ya no deriva del dólar.
+   */
+  unitPriceUSD?: number;
   subtotalARS: number;
   notes?: string;
 }
@@ -657,6 +665,22 @@ export function formatBudgetMoney(amount: number, currency: BudgetMeta['currency
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+/**
+ * Redondea un importe a la precisión con la que se va a imprimir.
+ *
+ * `formatBudgetMoney` imprime ARS sin decimales y USD con dos. Si el número
+ * guardado tiene más precisión que eso, las líneas del PDF no suman el SUBTOTAL
+ * del PDF: 3 equipos de $ 1.000,33 salían en `$ 1.000` cada uno y el subtotal en
+ * `$ 3.001`. El cliente suma la columna y no le cierra.
+ */
+export function roundBudgetMoney(
+  amount: number,
+  currency: BudgetMeta['currency'] | undefined
+): number {
+  if (currency === 'USD') return Math.round(amount * 100) / 100;
+  return Math.round(amount);
 }
 
 // New Equipment Budget (for sales)

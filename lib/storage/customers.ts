@@ -7,7 +7,7 @@ const LS_LEGACY_KEY = 'bemec_customers';
 // UUIDs of the original mock customers that should NOT be migrated
 const MOCK_IDS = new Set(['1', '2', '3']);
 
-async function migrateFromLocalStorage(companyId?: CompanyId): Promise<void> {
+async function migrateFromLocalStorage(companyId: CompanyId): Promise<void> {
   if (typeof window === 'undefined') return;
   if (localStorage.getItem(LS_MIGRATED_KEY)) return;
 
@@ -24,7 +24,7 @@ async function migrateFromLocalStorage(companyId?: CompanyId): Promise<void> {
         fetch('/api/customers', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...c, companyId: c.companyId ?? companyId ?? null }),
+          body: JSON.stringify({ ...c, companyId: c.companyId ?? companyId }),
         })
       )
     );
@@ -33,9 +33,12 @@ async function migrateFromLocalStorage(companyId?: CompanyId): Promise<void> {
   }
 }
 
-export async function getAllCustomers(companyId?: CompanyId): Promise<Customer[]> {
-  const params = new URLSearchParams();
-  if (companyId) params.set('companyId', companyId);
+/**
+ * `companyId` obligatorio: la ruta responde 400 sin él. Era opcional y entonces
+ * la lista traía los clientes de las dos empresas mezclados.
+ */
+export async function getAllCustomers(companyId: CompanyId): Promise<Customer[]> {
+  const params = new URLSearchParams({ companyId });
 
   const res = await fetch(`/api/customers?${params}`);
   if (!res.ok) return [];
@@ -51,11 +54,9 @@ export async function getAllCustomers(companyId?: CompanyId): Promise<Customer[]
   return data;
 }
 
-export async function searchCustomers(query: string, companyId?: CompanyId): Promise<Customer[]> {
+export async function searchCustomers(query: string, companyId: CompanyId): Promise<Customer[]> {
   if (!query.trim()) return getAllCustomers(companyId);
-  const params = new URLSearchParams();
-  if (companyId) params.set('companyId', companyId);
-  params.set('q', query);
+  const params = new URLSearchParams({ companyId, q: query });
   const res = await fetch(`/api/customers?${params}`);
   if (!res.ok) return [];
   return res.json();
@@ -72,11 +73,23 @@ export async function saveCustomer(
   return res.json();
 }
 
+/**
+ * Las rutas de un cliente suelto filtran por id Y por empresa (los clientes
+ * legacy con `companyId` nulo siguen siendo compartidos). Sin la empresa
+ * responden 400, y con la de la otra empresa, 404: es lo que evita editar o
+ * borrar un cliente de BAMORE desde BEMEC.
+ */
+function scopedPath(id: string, companyId: CompanyId): string {
+  return `/api/customers/${encodeURIComponent(id)}?companyId=${encodeURIComponent(companyId)}`;
+}
+
 export async function updateCustomer(
   id: string,
-  updates: Partial<Customer>
+  // `companyId` obligatorio: va en la query para el filtro, y en el cuerpo es
+  // lo que ancla a la empresa actual un cliente legacy compartido.
+  updates: Partial<Customer> & { companyId: CompanyId }
 ): Promise<Customer | undefined> {
-  const res = await fetch(`/api/customers/${id}`, {
+  const res = await fetch(scopedPath(id, updates.companyId), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updates),
@@ -85,13 +98,16 @@ export async function updateCustomer(
   return res.json();
 }
 
-export async function deleteCustomer(id: string): Promise<boolean> {
-  const res = await fetch(`/api/customers/${id}`, { method: 'DELETE' });
+export async function deleteCustomer(id: string, companyId: CompanyId): Promise<boolean> {
+  const res = await fetch(scopedPath(id, companyId), { method: 'DELETE' });
   return res.ok;
 }
 
-export async function getCustomerById(id: string): Promise<Customer | undefined> {
-  const res = await fetch(`/api/customers/${id}`);
+export async function getCustomerById(
+  id: string,
+  companyId: CompanyId
+): Promise<Customer | undefined> {
+  const res = await fetch(scopedPath(id, companyId));
   if (!res.ok) return undefined;
   return res.json();
 }

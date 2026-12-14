@@ -34,6 +34,15 @@ export default function proxy(request: NextRequest) {
 
   const auth = request.cookies.get('auth_session');
   if (auth?.value !== sessionSecret) {
+    // Las rutas de API tienen que FALLAR, no redirigir: `fetch` sigue el 307
+    // hasta /login, que responde 200, y del otro lado `res.ok` da true. Así un
+    // presupuesto ya enviado al cliente se "guardaba" en la nada.
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        { error: 'unauthenticated', message: 'Sesión vencida. Volvé a iniciar sesión.' },
+        { status: 401 }
+      );
+    }
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('from', pathname);
     return NextResponse.redirect(loginUrl);

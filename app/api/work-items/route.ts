@@ -4,8 +4,23 @@ import { and, eq, asc, isNull } from 'drizzle-orm';
 import { createLogger } from '@/lib/logger';
 import { WORK_ITEMS_BY_EQUIPMENT_TYPE } from '@/types/budget';
 import type { EquipmentType } from '@/types/budget';
+import { z } from 'zod';
+import { companyIdSchema, parseJsonBody } from '@/lib/api/validation';
 
 const log = createLogger('work-items');
+
+const workItemCreateSchema = z.object({
+  companyId: companyIdSchema,
+  /**
+   * Texto libre y no un enum de `EquipmentType`: los tipos de equipo
+   * personalizados (tabla `equipment_types`) también tienen sus chips.
+   * El '' se normaliza a null para que coincida con el `isNull` de la búsqueda
+   * de abajo — si no, el chip se guardaba con '' y quedaba fuera de su propia
+   * consulta.
+   */
+  equipmentType: z.preprocess((v) => (v === '' ? null : v), z.string().nullish()),
+  description: z.string().trim().min(1, 'la descripción del trabajo es obligatoria'),
+});
 
 /**
  * GET /api/work-items?companyId=bemec&equipmentType=motor_electrico
@@ -75,13 +90,11 @@ export async function GET(req: NextRequest) {
  * Body: { companyId, equipmentType, description }
  */
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const { companyId, equipmentType, description } = body;
+  const parsed = await parseJsonBody(req, workItemCreateSchema);
+  if (!parsed.ok) return parsed.response;
 
-    if (!companyId || !description?.trim()) {
-      return NextResponse.json({ error: 'companyId and description are required' }, { status: 400 });
-    }
+  try {
+    const { companyId, equipmentType, description } = parsed.data;
 
     // Place new items at the end
     const existing = equipmentType
@@ -90,7 +103,7 @@ export async function POST(req: NextRequest) {
 
     const [row] = await db
       .insert(workItems)
-      .values({ companyId, equipmentType: equipmentType ?? null, description: description.trim(), sortOrder: existing.length })
+      .values({ companyId, equipmentType: equipmentType ?? null, description, sortOrder: existing.length })
       .returning();
 
     log.info('Work item created', { id: row.id, companyId, equipmentType });

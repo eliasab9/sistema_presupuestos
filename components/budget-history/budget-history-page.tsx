@@ -140,7 +140,7 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
   const handleToggleStatus = (b: SentBudget) => {
     const next: BudgetStatus = b.status === 'approved' ? 'pending' : 'approved';
     setBudgetStatus(b.id, next);
-    updateBudgetStatusInDb(b.id, next).catch((e) =>
+    updateBudgetStatusInDb(b.id, next, company.id).catch((e) =>
       console.error('Failed to update status in DB:', e)
     );
     refresh();
@@ -154,7 +154,7 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
   const handleConfirmDelete = () => {
     if (!budgetToDelete) return;
     deleteBudget(budgetToDelete.id);
-    deleteBudgetFromDb(budgetToDelete.id).catch((e) =>
+    deleteBudgetFromDb(budgetToDelete.id, company.id).catch((e) =>
       console.error('Failed to delete budget from DB:', e)
     );
     setBudgetToDelete(null);

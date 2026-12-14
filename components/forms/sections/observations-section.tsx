@@ -57,7 +57,7 @@ export function ObservationsFields({ value, onChange, companyId }: ObservationsF
   };
 
   const handleDelete = async (id: string, name: string) => {
-    await deleteTemplate(id);
+    await deleteTemplate(id, companyId);
     refreshTemplates();
     toast.success(`Plantilla "${name}" eliminada`);
   };

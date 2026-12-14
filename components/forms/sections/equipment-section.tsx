@@ -73,7 +73,9 @@ export function EquipmentSection() {
   };
 
   const handleDeleteCustomType = async (ct: CustomEquipmentType) => {
-    await fetch(`/api/equipment-types/${ct.id}`, { method: 'DELETE' });
+    await fetch(`/api/equipment-types/${ct.id}?companyId=${encodeURIComponent(companyId)}`, {
+      method: 'DELETE',
+    });
     setCustomTypes(prev => prev.filter(t => t.id !== ct.id));
     if (equipment.customTypeLabel === ct.label) {
       setEquipment({ type: 'otro', customTypeLabel: undefined });

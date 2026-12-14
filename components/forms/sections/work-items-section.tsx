@@ -188,7 +188,11 @@ export function WorkItemsSection() {
     e.preventDefault();
     e.stopPropagation();
     if (!chip.id) return;
-    await fetch(`/api/work-items/${chip.id}`, { method: 'DELETE' });
+    // La empresa va en la query: la ruta filtra por id Y por empresa, así que
+    // las dos pueden tener chips con la misma descripción sin pisarse.
+    await fetch(`/api/work-items/${chip.id}?companyId=${encodeURIComponent(companyId)}`, {
+      method: 'DELETE',
+    });
     setChips(prev => prev.filter(c => c.id !== chip.id));
     // Also deselect from the work list if it was selected
     const inList = workItems.find(w => w.description === chip.description);
