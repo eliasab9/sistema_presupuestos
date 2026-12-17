@@ -52,9 +52,9 @@ export function buildBudgetFileName(budget: Budget, format: FileFormat): string 
 /**
  * Garantiza que el nombre termine en `.pdf`.
  *
- * El nombre del archivo se puede editar a mano en el panel de entrega. Si quedaba
- * sin extensión (o con otra), el correo declaraba el PDF como documento de Word y
- * al cliente le llegaba un `.docx` que no abre. Lo que se envía es siempre PDF, así
+ * El nombre del archivo se puede editar a mano en el panel de entrega. A Cencosud
+ * le agregan la sucursal al final (`….pdf- VEA 36`) y, al no terminar en `.pdf`,
+ * el correo declaraba el PDF como documento de Word y le llegaba un `.docx`. Lo que se envía es siempre PDF, así
  * que la extensión no depende de lo que se escriba.
  *
  * Devuelve '' si no hay nombre, para que la validación lo rechace.
@@ -62,7 +62,8 @@ export function buildBudgetFileName(budget: Budget, format: FileFormat): string 
 export function ensurePdfFileName(fileName: string): string {
   const base = fileName
     .trim()
-    .replace(/(\.(pdf|docx?))+$/i, '')
+    // También en el medio: la sucursal se agrega al final, después del `.pdf`.
+    .replace(/\.(pdf|docx?)(?=$|[^a-z0-9])/gi, '')
     .replace(/[.\s]+$/, '');
   return base ? `${base}.pdf` : '';
 }

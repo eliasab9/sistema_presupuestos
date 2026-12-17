@@ -182,6 +182,9 @@ describe('ensurePdfFileName', () => {
     ['CENCOSUD S.A.', 'CENCOSUD S.A.pdf'],
     ['CENCOSUD 15.12.26', 'CENCOSUD 15.12.26.pdf'],
     ['CENCOSUD.PDF', 'CENCOSUD.pdf'],
+    // Nombres reales que le llegaron a Cencosud como Word.
+    ['CENCOSUD_cot 11367_14-12-26.pdf- VEA 36', 'CENCOSUD_cot 11367_14-12-26- VEA 36.pdf'],
+    ['CENCOSUD_cot 11337_16-11-26.pdf VEA GODOY CRUZ', 'CENCOSUD_cot 11337_16-11-26 VEA GODOY CRUZ.pdf'],
     ['CENCOSUD.pdf ', 'CENCOSUD.pdf'],
     ['CENCOSUD.docx', 'CENCOSUD.pdf'],
     ['CENCOSUD.docx.pdf', 'CENCOSUD.pdf'],
