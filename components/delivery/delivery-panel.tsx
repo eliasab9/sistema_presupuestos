@@ -42,7 +42,7 @@ import {
   createInitialWorkflowState,
   DEFAULT_DRIVE_DESTINATION,
 } from '@/types/delivery';
-import { buildBudgetFileName, ensurePdfFileName } from '@/lib/delivery/file-builder';
+import { buildBudgetFileName, ensurePdfFileName, replaceBudgetNumberInFileName } from '@/lib/delivery/file-builder';
 import { buildBudgetEmailSubject, buildBudgetEmailBody } from '@/lib/delivery/email-builder';
 import { parseEmailThreadRef, buildReplySubject } from '@/lib/delivery/email-thread';
 import {
@@ -270,8 +270,12 @@ export function DeliveryPanel() {
       if (reserved && reserved !== budget.meta.number) {
         setMeta({ number: reserved });
         budgetToSend = { ...budgetToSend, meta: { ...budget.meta, number: reserved } };
-        // El nombre del archivo lleva el número, hay que rearmarlo.
-        effective = { ...effective, fileName: buildBudgetFileName(budgetToSend, 'pdf') };
+        // El nombre del archivo lleva el número. Se cambia sólo eso: rearmarlo
+        // entero borraba lo agregado a mano (la sucursal de Cencosud).
+        effective = {
+          ...effective,
+          fileName: replaceBudgetNumberInFileName(effective.fileName, budget.meta.number, reserved),
+        };
       }
     }
 

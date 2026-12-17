@@ -54,8 +54,8 @@ export function buildBudgetFileName(budget: Budget, format: FileFormat): string 
  *
  * El nombre del archivo se puede editar a mano en el panel de entrega. A Cencosud
  * le agregan la sucursal al final (`….pdf- VEA 36`) y, al no terminar en `.pdf`,
- * el correo declaraba el PDF como documento de Word y le llegaba un `.docx`. Lo que se envía es siempre PDF, así
- * que la extensión no depende de lo que se escriba.
+ * el correo declaraba el PDF como documento de Word y le llegaba un `.docx`. Lo
+ * que se envía es siempre PDF, así que la extensión no depende de lo que se escriba.
  *
  * Devuelve '' si no hay nombre, para que la validación lo rechace.
  */
@@ -66,6 +66,30 @@ export function ensurePdfFileName(fileName: string): string {
     .replace(/\.(pdf|docx?)(?=$|[^a-z0-9])/gi, '')
     .replace(/[.\s]+$/, '');
   return base ? `${base}.pdf` : '';
+}
+
+/**
+ * Cambia el número de presupuesto dentro de un nombre de archivo, sin tocar el resto.
+ *
+ * El número definitivo se reserva al confirmar el envío y puede no ser el que se
+ * mostraba. Rearmar el nombre desde cero borraba lo agregado a mano (la sucursal
+ * de Cencosud). Se busca el `cot NNN` del nombre automático; si lo sacaron, el
+ * número anterior suelto. Si no aparece ninguno, el nombre queda como está.
+ */
+export function replaceBudgetNumberInFileName(
+  fileName: string,
+  previousNumber: string,
+  newNumber: string
+): string {
+  const cot = /(^|[^a-z0-9])(cot\s*)\d+/i;
+  if (cot.test(fileName)) {
+    return fileName.replace(cot, (_m, pre, label) => `${pre}${label}${newNumber}`);
+  }
+  if (!/^\d+$/.test(previousNumber)) return fileName;
+  return fileName.replace(
+    new RegExp(`(^|\\D)${previousNumber}(?!\\d)`),
+    (_m, pre) => `${pre}${newNumber}`
+  );
 }
 
 /**

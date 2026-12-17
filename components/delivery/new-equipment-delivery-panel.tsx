@@ -32,7 +32,7 @@ import { getDefaultDeliverySettings, createInitialWorkflowState } from '@/types/
 
 import { exportNewEquipmentToPDFBlob } from '@/lib/document/export-pdf';
 import { runDeliveryWorkflow } from '@/lib/delivery/workflow';
-import { ensurePdfFileName } from '@/lib/delivery/file-builder';
+import { ensurePdfFileName, replaceBudgetNumberInFileName } from '@/lib/delivery/file-builder';
 import { registerNewEquipmentBudgetInSheets, reserveBudgetNumber } from '@/lib/delivery/sheets-service';
 import { syncSentBudgetToDb } from '@/lib/storage/budgets-api';
 import type { NewEquipmentBudget } from '@/types/budget';
@@ -178,8 +178,12 @@ export function NewEquipmentDeliveryPanel() {
       if (reserved && reserved !== budget.meta.number) {
         setMeta({ number: reserved });
         budgetToSend = { ...budget, meta: { ...budget.meta, number: reserved } };
-        // El nombre del archivo lleva el número, hay que rearmarlo.
-        effective = { ...effective, fileName: buildNewEquipmentFileName(budgetToSend) };
+        // El nombre del archivo lleva el número. Se cambia sólo eso: rearmarlo
+        // entero borraba lo agregado a mano (la sucursal de Cencosud).
+        effective = {
+          ...effective,
+          fileName: replaceBudgetNumberInFileName(effective.fileName, budget.meta.number, reserved),
+        };
       }
     }
 

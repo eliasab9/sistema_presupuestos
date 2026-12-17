@@ -3,6 +3,7 @@ import {
   sanitizeForFileName,
   buildBudgetFileName,
   ensurePdfFileName,
+  replaceBudgetNumberInFileName,
   resolveAttachment,
   validateFileName,
   buildDrivePath,
@@ -211,5 +212,30 @@ describe('resolveAttachment', () => {
   it('no declara como PDF algo que no lo es', () => {
     const otro = new TextEncoder().encode('PK contenido');
     expect(resolveAttachment('nota.docx', otro)).toEqual({ filename: 'nota.docx' });
+  });
+});
+
+// ─── replaceBudgetNumberInFileName ──────────────────────────────────────────
+
+describe('replaceBudgetNumberInFileName', () => {
+  it.each([
+    // Conserva la sucursal agregada a mano.
+    ['CENCOSUD_cot 11367_14-12-26- VEA 36.pdf', 'CENCOSUD_cot 11368_14-12-26- VEA 36.pdf'],
+    ['CENCOSUD_cot 11367_14-12-26.pdf', 'CENCOSUD_cot 11368_14-12-26.pdf'],
+    // El nombre puede traer un número más viejo que el del presupuesto.
+    ['CENCOSUD_cot 11360_14-12-26.pdf', 'CENCOSUD_cot 11368_14-12-26.pdf'],
+    ['CENCOSUD_cot 0_14-12-26.pdf', 'CENCOSUD_cot 11368_14-12-26.pdf'],
+    // Sin `cot`: el número anterior suelto, nunca como parte de otro.
+    ['VEA 36 - 11367.pdf', 'VEA 36 - 11368.pdf'],
+    ['VEA 113670.pdf', 'VEA 113670.pdf'],
+    // Nombre propio sin número: se respeta.
+    ['Bomba VEA 36.pdf', 'Bomba VEA 36.pdf'],
+    ['MASCOT 5.pdf', 'MASCOT 5.pdf'],
+  ])('%s → %s', (input, expected) => {
+    expect(replaceBudgetNumberInFileName(input, '11367', '11368')).toBe(expected);
+  });
+
+  it('sin número anterior no toca un nombre sin `cot`', () => {
+    expect(replaceBudgetNumberInFileName('VEA 36.pdf', '', '11368')).toBe('VEA 36.pdf');
   });
 });
