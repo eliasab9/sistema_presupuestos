@@ -24,6 +24,7 @@ import { exportToPDFBlob } from '@/lib/document/export-pdf';
 import { uploadFileToDrive } from './google-drive';
 import { sendBudgetEmail } from './email-service';
 import { parseEmailList } from './email-builder';
+import { ensurePdfFileName } from './file-builder';
 import { registerRepairBudgetInSheets } from './sheets-service';
 
 // Type for workflow progress callback
@@ -46,7 +47,7 @@ export function validateDeliverySettings(
   const errors: string[] = [];
   
   // Validate file name
-  if (!settings.fileName) {
+  if (!ensurePdfFileName(settings.fileName)) {
     errors.push('El nombre del archivo es requerido');
   }
   
@@ -132,10 +133,15 @@ function updateStep(
  */
 export async function runDeliveryWorkflow(
   budget: WorkflowBudget,
-  settings: DeliverySettings,
+  requestedSettings: DeliverySettings,
   onProgress?: WorkflowProgressCallback,
   adapters?: WorkflowAdapters
 ): Promise<DeliveryWorkflowResult> {
+  // El nombre es editable a mano: acá se asegura el `.pdf` para Drive y correo.
+  const settings = {
+    ...requestedSettings,
+    fileName: ensurePdfFileName(requestedSettings.fileName),
+  };
   let state = createInitialWorkflowState();
   state.isRunning = true;
   
@@ -432,7 +438,7 @@ export async function runDeliveryWorkflow(
 export async function retryWorkflowStep(
   stepId: 'drive' | 'email',
   budget: WorkflowBudget,
-  settings: DeliverySettings,
+  requestedSettings: DeliverySettings,
   generatedFile: GeneratedBudgetFile,
   onProgress?: WorkflowProgressCallback
 ): Promise<{
@@ -442,6 +448,11 @@ export async function retryWorkflowStep(
   webViewLink?: string;
   messageId?: string;
 }> {
+  const settings = {
+    ...requestedSettings,
+    fileName: ensurePdfFileName(requestedSettings.fileName),
+  };
+
   if (stepId === 'drive') {
     const company = COMPANIES[budget.companyId];
     const rootFolderId = settings.driveDestination.rootFolder || company.driveFolderId;

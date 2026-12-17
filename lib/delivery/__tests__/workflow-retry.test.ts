@@ -107,6 +107,22 @@ describe('retryWorkflowStep', () => {
     });
   });
 
+  it('el correo sale con .pdf aunque el nombre editado a mano no lo tenga', async () => {
+    vi.mocked(sendBudgetEmail).mockResolvedValue({ success: true, messageId: 'm1' });
+
+    await retryWorkflowStep(
+      'email',
+      budget,
+      { ...settings, fileName: 'CENCOSUD OC 4500123' },
+      generatedFile
+    );
+
+    expect(vi.mocked(sendBudgetEmail).mock.calls[0][4]).toEqual({
+      name: 'CENCOSUD OC 4500123.pdf',
+      content: generatedFile.blob,
+    });
+  });
+
   it('propaga el error de Drive sin datos de archivo', async () => {
     vi.mocked(uploadFileToDrive).mockResolvedValue({ success: false, error: 'sin permisos' });
 

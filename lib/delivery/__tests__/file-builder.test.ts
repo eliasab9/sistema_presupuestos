@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   sanitizeForFileName,
   buildBudgetFileName,
+  ensurePdfFileName,
+  resolveAttachment,
   validateFileName,
   buildDrivePath,
 } from '../file-builder';
@@ -168,5 +170,43 @@ describe('buildDrivePath', () => {
     const budget = makeBudget();
     const dest = makeDestination({ customPath: 'custom/override/path' });
     expect(buildDrivePath(budget, dest)).toBe('custom/override/path');
+  });
+});
+
+// ─── El adjunto siempre sale como PDF ───────────────────────────────────────
+
+describe('ensurePdfFileName', () => {
+  it.each([
+    ['CENCOSUD_cot 945_15-12-26.pdf', 'CENCOSUD_cot 945_15-12-26.pdf'],
+    ['CENCOSUD OC 4500123', 'CENCOSUD OC 4500123.pdf'],
+    ['CENCOSUD S.A.', 'CENCOSUD S.A.pdf'],
+    ['CENCOSUD 15.12.26', 'CENCOSUD 15.12.26.pdf'],
+    ['CENCOSUD.PDF', 'CENCOSUD.pdf'],
+    ['CENCOSUD.pdf ', 'CENCOSUD.pdf'],
+    ['CENCOSUD.docx', 'CENCOSUD.pdf'],
+    ['CENCOSUD.docx.pdf', 'CENCOSUD.pdf'],
+  ])('%s → %s', (input, expected) => {
+    expect(ensurePdfFileName(input)).toBe(expected);
+  });
+
+  it('sin nombre devuelve vacío para que la validación lo rechace', () => {
+    expect(ensurePdfFileName('  ')).toBe('');
+    expect(ensurePdfFileName('.pdf')).toBe('');
+  });
+});
+
+describe('resolveAttachment', () => {
+  const pdf = new TextEncoder().encode('%PDF-1.3 contenido');
+
+  it('un PDF con nombre sin extensión sale como PDF, no como Word', () => {
+    expect(resolveAttachment('CENCOSUD OC 4500123', pdf)).toEqual({
+      filename: 'CENCOSUD OC 4500123.pdf',
+      contentType: 'application/pdf',
+    });
+  });
+
+  it('no declara como PDF algo que no lo es', () => {
+    const otro = new TextEncoder().encode('PK contenido');
+    expect(resolveAttachment('nota.docx', otro)).toEqual({ filename: 'nota.docx' });
   });
 });

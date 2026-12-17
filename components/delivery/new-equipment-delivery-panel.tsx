@@ -32,6 +32,7 @@ import { getDefaultDeliverySettings, createInitialWorkflowState } from '@/types/
 
 import { exportNewEquipmentToPDFBlob } from '@/lib/document/export-pdf';
 import { runDeliveryWorkflow } from '@/lib/delivery/workflow';
+import { ensurePdfFileName } from '@/lib/delivery/file-builder';
 import { registerNewEquipmentBudgetInSheets, reserveBudgetNumber } from '@/lib/delivery/sheets-service';
 import { syncSentBudgetToDb } from '@/lib/storage/budgets-api';
 import type { NewEquipmentBudget } from '@/types/budget';
@@ -128,7 +129,7 @@ export function NewEquipmentDeliveryPanel() {
 
   const validate = useCallback(() => {
     const errors: string[] = [];
-    if (!settings.fileName) errors.push('El nombre del archivo es requerido');
+    if (!ensurePdfFileName(settings.fileName)) errors.push('El nombre del archivo es requerido');
     if (settings.sendEmail) {
       if (!settings.emailTo) errors.push('El email del destinatario es requerido');
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(settings.emailTo)) errors.push('El formato del email no es válido');
@@ -147,9 +148,11 @@ export function NewEquipmentDeliveryPanel() {
 
   // Build effective settings for a given action (used by modal preview + execute)
   const settingsForAction = useCallback((action: 'full' | 'drive' | 'email'): DeliverySettings => {
-    if (action === 'drive') return { ...settings, saveToDrive: true, sendEmail: false };
-    if (action === 'email') return { ...settings, saveToDrive: false, sendEmail: true };
-    return settings;
+    // Con el `.pdf` ya puesto: es el nombre que se confirma y se guarda en la base.
+    const base = { ...settings, fileName: ensurePdfFileName(settings.fileName) };
+    if (action === 'drive') return { ...base, saveToDrive: true, sendEmail: false };
+    if (action === 'email') return { ...base, saveToDrive: false, sendEmail: true };
+    return base;
   }, [settings]);
 
   const openPreview = () => {

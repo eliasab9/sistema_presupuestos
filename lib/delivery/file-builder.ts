@@ -50,6 +50,41 @@ export function buildBudgetFileName(budget: Budget, format: FileFormat): string 
 }
 
 /**
+ * Garantiza que el nombre termine en `.pdf`.
+ *
+ * El nombre del archivo se puede editar a mano en el panel de entrega. Si quedaba
+ * sin extensión (o con otra), el correo declaraba el PDF como documento de Word y
+ * al cliente le llegaba un `.docx` que no abre. Lo que se envía es siempre PDF, así
+ * que la extensión no depende de lo que se escriba.
+ *
+ * Devuelve '' si no hay nombre, para que la validación lo rechace.
+ */
+export function ensurePdfFileName(fileName: string): string {
+  const base = fileName
+    .trim()
+    .replace(/(\.(pdf|docx?))+$/i, '')
+    .replace(/[.\s]+$/, '');
+  return base ? `${base}.pdf` : '';
+}
+
+/**
+ * Nombre y tipo con los que sale un adjunto. El tipo lo decide el CONTENIDO (un
+ * PDF empieza con `%PDF-`), no la extensión. Si no es un PDF no se inventa un
+ * tipo: `contentType` queda sin definir y nodemailer lo deduce del nombre.
+ */
+export function resolveAttachment(
+  fileName: string,
+  content: Uint8Array
+): { filename: string; contentType?: string } {
+  const isPdf = String.fromCharCode(...content.subarray(0, 5)) === '%PDF-';
+  if (!isPdf) return { filename: fileName };
+  return {
+    filename: ensurePdfFileName(fileName) || 'Presupuesto.pdf',
+    contentType: 'application/pdf',
+  };
+}
+
+/**
  * Alias that uses the same standard format as buildBudgetFileName.
  * Kept for backwards compatibility with any callers.
  */

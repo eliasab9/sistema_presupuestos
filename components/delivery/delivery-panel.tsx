@@ -42,7 +42,7 @@ import {
   createInitialWorkflowState,
   DEFAULT_DRIVE_DESTINATION,
 } from '@/types/delivery';
-import { buildBudgetFileName } from '@/lib/delivery/file-builder';
+import { buildBudgetFileName, ensurePdfFileName } from '@/lib/delivery/file-builder';
 import { buildBudgetEmailSubject, buildBudgetEmailBody } from '@/lib/delivery/email-builder';
 import { parseEmailThreadRef, buildReplySubject } from '@/lib/delivery/email-thread';
 import {
@@ -169,9 +169,11 @@ export function DeliveryPanel() {
 
   // Build effective settings for a given action (used by modal preview + execute)
   const settingsForAction = useCallback((action: 'full' | 'drive' | 'email'): DeliverySettings => {
-    if (action === 'drive') return { ...settings, saveToDrive: true, sendEmail: false };
-    if (action === 'email') return { ...settings, saveToDrive: false, sendEmail: true };
-    return settings;
+    // Con el `.pdf` ya puesto: es el nombre que se confirma y se guarda en la base.
+    const base = { ...settings, fileName: ensurePdfFileName(settings.fileName) };
+    if (action === 'drive') return { ...base, saveToDrive: true, sendEmail: false };
+    if (action === 'email') return { ...base, saveToDrive: false, sendEmail: true };
+    return base;
   }, [settings]);
 
   // Open preview modal after validation

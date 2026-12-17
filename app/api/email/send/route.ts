@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { z } from 'zod';
 import { env } from '@/lib/config';
 import { createLogger } from '@/lib/logger';
+import { resolveAttachment } from '@/lib/delivery/file-builder';
 
 const log = createLogger('email/send');
 
@@ -77,7 +78,7 @@ function getCompanyConfig(companyId: 'bemec' | 'bamore'): CompanyMailConfig | nu
  *   subject        : asunto
  *   body           : cuerpo en texto plano
  *   cc             : emails CC separados por coma (opcional)
- *   attachment     : archivo PDF/DOCX (Blob)
+ *   attachment     : archivo PDF (Blob)
  *   attachmentName : nombre del archivo adjunto
  */
 export async function POST(request: NextRequest) {
@@ -145,16 +146,13 @@ export async function POST(request: NextRequest) {
     }
     htmlBody += '</div>';
 
-    // Construir adjunto principal (presupuesto PDF/DOCX)
+    // Construir adjunto principal (presupuesto en PDF)
     const attachments: nodemailer.SendMailOptions['attachments'] = [];
     if (attachment && attachmentName) {
       const buffer = Buffer.from(await attachment.arrayBuffer());
       attachments.push({
-        filename: attachmentName,
+        ...resolveAttachment(attachmentName, buffer),
         content: buffer,
-        contentType: attachmentName.endsWith('.pdf')
-          ? 'application/pdf'
-          : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       });
     }
 
