@@ -93,6 +93,32 @@ export function replaceBudgetNumberInFileName(
 }
 
 /**
+ * Pasa al nombre automático nuevo conservando lo que se haya editado a mano.
+ *
+ * Sin editar, devuelve el nuevo. Con texto agregado al final, cambia la parte
+ * automática y deja el agregado. Con cualquier otra edición, sólo el número.
+ */
+export function mergeAutoFileName(current: string, previousAuto: string, nextAuto: string): string {
+  if (!current.trim() || current === previousAuto) return nextAuto;
+
+  const previousBase = previousAuto.replace(/\.pdf$/i, '');
+  if (current.startsWith(previousBase)) {
+    return nextAuto.replace(/\.pdf$/i, '') + current.slice(previousBase.length);
+  }
+
+  const numberOf = (name: string) => name.match(/_cot (\d+)_/)?.[1] ?? '';
+  const previousNumber = numberOf(previousAuto);
+  const nextNumber = numberOf(nextAuto);
+  if (!nextNumber || nextNumber === previousNumber) return current;
+  // `cot 0` es "todavía sin número": no se busca un 0 suelto en el nombre.
+  return replaceBudgetNumberInFileName(
+    current,
+    previousNumber === '0' ? '' : previousNumber,
+    nextNumber
+  );
+}
+
+/**
  * Nombre y tipo con los que sale un adjunto. El tipo lo decide el CONTENIDO (un
  * PDF empieza con `%PDF-`), no la extensión. Si no es un PDF no se inventa un
  * tipo: `contentType` queda sin definir y nodemailer lo deduce del nombre.

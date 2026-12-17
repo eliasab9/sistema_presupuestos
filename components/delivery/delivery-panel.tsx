@@ -31,6 +31,7 @@ import { saveBudget } from '@/lib/storage/budgets';
 import { syncSentBudgetToDb } from '@/lib/storage/budgets-api';
 import { WorkflowProgress } from './workflow-progress';
 import { ConfirmSendModal } from './confirm-send-modal';
+import { useSyncedFileName } from './use-synced-file-name';
 import { toast as showToast } from 'sonner';
 import type {
   DeliverySettings,
@@ -111,9 +112,10 @@ export function DeliveryPanel() {
   // Se regenera cuando cambia el texto, no sólo al cambiar de presupuesto.
   const generatedEmailBody = buildBudgetEmailBody(withSyncedSections(budget));
 
+  useSyncedFileName(budget, buildBudgetFileName(budget, 'pdf'), setSettings);
+
   // Auto-fill settings based on budget data
   useEffect(() => {
-    const fileName = buildBudgetFileName(budget, 'pdf');
     const emailSubject = buildBudgetEmailSubject(budget);
     const emailBody = generatedEmailBody;
     const emailTo = budget.customer.email || '';
@@ -124,7 +126,6 @@ export function DeliveryPanel() {
     
     setSettings(prev => ({
       ...prev,
-      fileName,
       emailSubject,
       emailBody,
       emailTo,

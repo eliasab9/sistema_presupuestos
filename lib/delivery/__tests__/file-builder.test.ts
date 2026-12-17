@@ -3,6 +3,7 @@ import {
   sanitizeForFileName,
   buildBudgetFileName,
   ensurePdfFileName,
+  mergeAutoFileName,
   replaceBudgetNumberInFileName,
   resolveAttachment,
   validateFileName,
@@ -237,5 +238,32 @@ describe('replaceBudgetNumberInFileName', () => {
 
   it('sin número anterior no toca un nombre sin `cot`', () => {
     expect(replaceBudgetNumberInFileName('VEA 36.pdf', '', '11368')).toBe('VEA 36.pdf');
+  });
+});
+
+// ─── mergeAutoFileName ──────────────────────────────────────────────────────
+
+describe('mergeAutoFileName', () => {
+  const PREV = 'CENCOSUD_cot 11367_14-12-26.pdf';
+  const NEXT = 'CENCOSUD_cot 11368_15-12-26.pdf';
+
+  it.each([
+    ['sin editar', PREV, NEXT],
+    ['vacío', '', NEXT],
+    ['sucursal después del .pdf', 'CENCOSUD_cot 11367_14-12-26.pdf- VEA 36', 'CENCOSUD_cot 11368_15-12-26.pdf- VEA 36'],
+    ['sucursal antes del .pdf', 'CENCOSUD_cot 11367_14-12-26 VEA 36.pdf', 'CENCOSUD_cot 11368_15-12-26 VEA 36.pdf'],
+    ['sucursal en el medio', 'CENCOSUD VEA 36_cot 11367_14-12-26.pdf', 'CENCOSUD VEA 36_cot 11368_14-12-26.pdf'],
+    ['nombre propio', 'Bomba VEA 36.pdf', 'Bomba VEA 36.pdf'],
+  ])('%s', (_caso, current, expected) => {
+    expect(mergeAutoFileName(current, PREV, NEXT)).toBe(expected);
+  });
+
+  it('no toca nada si el nombre automático no cambió', () => {
+    const edited = 'CENCOSUD_cot 11367_14-12-26.pdf- VEA 36';
+    expect(mergeAutoFileName(edited, PREV, PREV)).toBe(edited);
+  });
+
+  it('cuando llega el número, no confunde un 0 suelto con `cot 0`', () => {
+    expect(mergeAutoFileName('VEA 0.pdf', 'CENCOSUD_cot 0_14-12-26.pdf', PREV)).toBe('VEA 0.pdf');
   });
 });

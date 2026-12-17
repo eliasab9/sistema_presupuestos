@@ -37,6 +37,7 @@ import { registerNewEquipmentBudgetInSheets, reserveBudgetNumber } from '@/lib/d
 import { syncSentBudgetToDb } from '@/lib/storage/budgets-api';
 import type { NewEquipmentBudget } from '@/types/budget';
 import { ConfirmSendModal } from './confirm-send-modal';
+import { useSyncedFileName } from './use-synced-file-name';
 import { NewEquipmentPreview } from '@/components/preview/new-equipment-preview';
 
 // Build file name for new equipment budget
@@ -110,11 +111,12 @@ export function NewEquipmentDeliveryPanel() {
   // de presupuesto: así el saludo y el listado siguen los datos del formulario.
   const generatedEmailBody = buildNewEquipmentEmailBody(budget);
 
+  useSyncedFileName(budget, buildNewEquipmentFileName(budget), setSettings);
+
   // Auto-fill settings from budget data
   useEffect(() => {
     setSettings(prev => ({
       ...prev,
-      fileName: buildNewEquipmentFileName(budget),
       emailSubject: buildNewEquipmentEmailSubject(),
       emailBody: generatedEmailBody,
       emailTo: budget.customer.email || '',
