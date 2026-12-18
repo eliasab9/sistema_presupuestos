@@ -18,6 +18,8 @@ import { cn } from '@/lib/utils';
 
 const STANDARD_HP_VALUES = [
   0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5.5, 7.5, 10, 12.5, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125, 150, 180, 220,
+  // Están en la lista de precios de motores (18/12/2026).
+  250, 270,
 ];
 
 interface CustomEquipmentType {

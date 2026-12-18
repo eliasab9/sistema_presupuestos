@@ -1,5 +1,9 @@
 import { 
   LABOR_PRICING, 
+  MOTOR_LIST_PRICE_USD,
+  LIST_PRICE_SHARE,
+  LIST_PRICE_DIVISOR,
+  LIST_PRICE_FACTORS,
   BEARING_PRICING, 
   CAPACITOR_PRICING, 
   CERAMIC_SEAL_COMPACT_PRICE_USD,
@@ -7,6 +11,7 @@ import {
 } from './data';
 import type {
   Budget,
+  Equipment,
   EquipmentType,
   LaborItem,
   LaborWorkType,
@@ -45,12 +50,14 @@ function hasUSDPricedItems(budget: Budget): boolean {
   const anyUSD = (g: Partial<RepairSection>) =>
     (g.bearings ?? []).some(b => b.unitCostUSD > 0) ||
     (g.spareParts ?? []).some(s => s.unitPriceUSD > 0) ||
-    (g.machining ?? []).some(m => (m.unitPriceUSD ?? 0) > 0);
+    (g.machining ?? []).some(m => (m.unitPriceUSD ?? 0) > 0) ||
+    (g.labor ?? []).some(l => (l.unitPriceUSD ?? 0) > 0 && !l.priceOverridden);
 
   const active = {
     bearings: budget.bearings,
     spareParts: budget.spareParts,
     machining: budget.machining,
+    labor: budget.labor,
   };
   return anyUSD(active) || budget.allSections.some(anyUSD);
 }
@@ -97,14 +104,49 @@ export function findLaborPricing(powerHP: number) {
   return closest;
 }
 
+/** Fila de la lista de precios: la exacta o la inmediata inferior. */
+export function findMotorListPrice(powerHP: number) {
+  let closest = MOTOR_LIST_PRICE_USD[0];
+  for (const row of MOTOR_LIST_PRICE_USD) {
+    if (row.powerHP <= powerHP) closest = row;
+    else break;
+  }
+  return closest;
+}
+
+const formatUsdAmount = (n: number) =>
+  n.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatFactor = (n: number) => n.toString().replace('.', ',');
+
 /**
- * Calculate labor price based on equipment type and power
+ * Precio de mano de obra según el trabajo y la potencia.
+ *
+ * Bobinado y mantenimiento de motor y bomba salen de la lista de precios de
+ * motores, en dólares, y se pasan a pesos con el TC del presupuesto
+ * (`unitPriceUSD` queda en el ítem para repreciarlo si cambia el TC). Con el TC
+ * en 0 el precio da 0 y `validateBudgetPricing` no deja enviarlo. El resto
+ * (reductor, balanceo, aceite) sigue en pesos fijos.
  */
 export function calculateLaborPrice(
   equipmentType: EquipmentType | '',
   powerHP: number,
-  workType: LaborWorkType
-): { priceARS: number; formula: string } {
+  workType: LaborWorkType,
+  exchangeRate: number
+): { priceARS: number; formula: string; unitPriceUSD?: number } {
+  const factor = LIST_PRICE_FACTORS[workType];
+  if (factor !== undefined) {
+    const row = findMotorListPrice(powerHP);
+    const unitPriceUSD = ((row.listPriceUSD * LIST_PRICE_SHARE) / LIST_PRICE_DIVISOR) * factor;
+    const tc = exchangeRate > 0 ? exchangeRate : 0;
+    return {
+      unitPriceUSD,
+      priceARS: Math.round(unitPriceUSD * tc),
+      formula:
+        `Lista ${row.powerHP} HP U$S ${row.listPriceUSD} × ${formatFactor(LIST_PRICE_SHARE)} / ` +
+        `${formatFactor(LIST_PRICE_DIVISOR)} × ${formatFactor(factor)} = U$S ${formatUsdAmount(unitPriceUSD)} × TC ${tc}`,
+    };
+  }
+
   const pricing = findLaborPricing(powerHP);
   
   let priceARS = 0;
@@ -291,7 +333,8 @@ const LABOR_TYPE_DESCRIPTIONS: Record<LaborWorkType, (powerHP: number) => string
 export function generateSuggestedLabor(
   workItems: { description: string; affectsCalculation: boolean }[],
   equipmentType: EquipmentType | '',
-  powerHP: number
+  powerHP: number,
+  exchangeRate: number
 ): LaborItem[] {
   const detected: LaborWorkType[] = [];
 
@@ -309,12 +352,13 @@ export function generateSuggestedLabor(
     : detected;
 
   return types.map((laborType) => {
-    const { priceARS, formula } = calculateLaborPrice(equipmentType, powerHP, laborType);
+    const { priceARS, formula, unitPriceUSD } = calculateLaborPrice(equipmentType, powerHP, laborType, exchangeRate);
     return {
       id: crypto.randomUUID(),
       description: LABOR_TYPE_DESCRIPTIONS[laborType](powerHP),
       priceARS,
       formula,
+      ...(unitPriceUSD !== undefined ? { unitPriceUSD } : {}),
       isManual: false,
       laborType,
     };
@@ -369,6 +413,31 @@ export function mergeSuggestedLabor(
   });
 
   return [...merged, ...existing.filter((item) => item.isManual)];
+}
+
+/**
+ * Vuelve a cotizar la mano de obra sugerida con los precios y el TC actuales.
+ *
+ * Se usa al cambiar el TC y al abrir un presupuesto (también los ya enviados:
+ * lo pidió el usuario). Sólo toca los sugeridos con `laborType` y sin precio
+ * retocado a mano. Los manuales y los viejos sin `laborType` quedan como están.
+ */
+export function repriceSuggestedLabor(
+  labor: LaborItem[],
+  equipment: Pick<Equipment, 'type' | 'power'>,
+  exchangeRate: number
+): LaborItem[] {
+  return labor.map((item) => {
+    if (item.isManual || !item.laborType || item.priceOverridden) return item;
+    const { priceARS, formula, unitPriceUSD } = calculateLaborPrice(
+      equipment.type,
+      equipment.power,
+      item.laborType,
+      exchangeRate
+    );
+    const { unitPriceUSD: _old, ...rest } = item;
+    return { ...rest, priceARS, formula, ...(unitPriceUSD !== undefined ? { unitPriceUSD } : {}) };
+  });
 }
 
 /** Deduce el tipo desde la descripción que generó una versión anterior. */

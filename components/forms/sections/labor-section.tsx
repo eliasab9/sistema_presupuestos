@@ -29,7 +29,12 @@ export function LaborSection() {
   }, [workItems, equipment.type, equipment.power, budget.activeSectionIdx]);
 
   const handleGenerateSuggestions = () => {
-    const suggestions = generateSuggestedLabor(workItems, equipment.type, equipment.power);
+    const suggestions = generateSuggestedLabor(
+      workItems,
+      equipment.type,
+      equipment.power,
+      budget.meta.exchangeRate
+    );
     setLabor(mergeSuggestedLabor(labor, suggestions));
   };
 

@@ -16,7 +16,7 @@ import type {
   CompanyId,
   RepairSection,
 } from '@/types/budget';
-import { generateBudgetNumber, formatDate, addDays, calculateSubtotals, priceFromUSD } from '@/lib/pricing/calculations';
+import { generateBudgetNumber, formatDate, addDays, calculateSubtotals, priceFromUSD, repriceSuggestedLabor } from '@/lib/pricing/calculations';
 import { getLastBudgetNumber, saveDraft, loadDraft } from '@/lib/storage/budgets';
 import { fetchNextBudgetNumber } from '@/lib/delivery/sheets-service';
 
@@ -137,6 +137,23 @@ type BudgetAction =
   | { type: 'UPDATE_SECTION_LABEL'; payload: { idx: number; label: string } };
 
 // Reducer
+/**
+ * Cotiza de nuevo la mano de obra sugerida de todos los equipos con el TC del
+ * presupuesto. Cada sección con su propia potencia; la activa vive en los
+ * arrays planos, así que se reprecian los dos lados.
+ */
+function withRepricedLabor(budget: Budget): Budget {
+  const tc = budget.meta?.exchangeRate ?? 0;
+  return {
+    ...budget,
+    labor: repriceSuggestedLabor(budget.labor ?? [], budget.equipment, tc),
+    allSections: (budget.allSections ?? []).map((section, i) => {
+      const equipment = i === budget.activeSectionIdx ? budget.equipment : section.equipment;
+      return { ...section, labor: repriceSuggestedLabor(section.labor ?? [], equipment, tc) };
+    }),
+  };
+}
+
 function budgetReducer(state: Budget, action: BudgetAction): Budget {
   switch (action.type) {
     case 'SET_COMPANY':
@@ -187,7 +204,8 @@ function budgetReducer(state: Budget, action: BudgetAction): Budget {
         };
       });
 
-      return {
+      // La mano de obra de la lista de motores también está en dólares.
+      return withRepricedLabor({
         ...state,
         meta: newMeta,
         bearings: recalcBearings(state.bearings),
@@ -195,7 +213,7 @@ function budgetReducer(state: Budget, action: BudgetAction): Budget {
         machining: recalcMachining(state.machining),
         allSections: recalcedSections,
         updatedAt: new Date().toISOString(),
-      };
+      });
     }
     
     case 'SET_CUSTOMER':
@@ -371,9 +389,11 @@ function budgetReducer(state: Budget, action: BudgetAction): Budget {
         migrated.spareParts = incoming.spareParts ?? [];
         migrated.machining = incoming.machining ?? [];
         migrated.labor = incoming.labor ?? [];
-        return { ...incoming, allSections: [migrated], activeSectionIdx: 0 };
+        return withRepricedLabor({ ...incoming, allSections: [migrated], activeSectionIdx: 0 });
       }
-      return incoming;
+      // Al abrir un presupuesto, también uno ya enviado, la mano de obra
+      // sugerida se cotiza con los precios vigentes (lo pidió el usuario).
+      return withRepricedLabor(incoming);
     }
 
     case 'RESET': {

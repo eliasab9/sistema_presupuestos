@@ -159,6 +159,9 @@ export interface LaborItem {
   // Idem con el texto: si no lo tocó, el recálculo reescribe la descripción
   // para que la potencia que se lee sea la del equipo actual.
   descriptionOverridden?: boolean;
+  // Precio en dólares de los que salen de la lista de motores (bobinado y
+  // mantenimiento de motor y bomba): con esto se reprecian al cambiar el TC.
+  unitPriceUSD?: number;
   notes?: string;
 }
 
