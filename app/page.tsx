@@ -38,7 +38,7 @@ import { CompanySelector } from '@/components/wizard/company-selector';
 import { BudgetTypeSelector } from '@/components/wizard/budget-type-selector';
 import { useAppNavigation } from '@/hooks/use-app-navigation';
 import { COMPANIES } from '@/types/budget';
-import type { Budget, NewEquipmentBudget, RepairSection, Equipment } from '@/types/budget';
+import type { Budget, CompanyId, NewEquipmentBudget, RepairSection, Equipment } from '@/types/budget';
 import {
   Sheet,
   SheetContent,
@@ -235,12 +235,14 @@ function BudgetApp() {
   // The original budget id is preserved so the re-send upserts the same row.
   const handleEditBudget = async (
     budgetId: string,
-    type: 'reparacion' | 'equipo_nuevo'
+    type: 'reparacion' | 'equipo_nuevo',
+    // El dashboard puede abrir un presupuesto de la otra empresa ("Ambas").
+    companyId: CompanyId = selectedCompanyId
   ) => {
     try {
       let row: Record<string, unknown> | null = null;
       try {
-        row = await fetchBudgetById(budgetId, selectedCompanyId);
+        row = await fetchBudgetById(budgetId, companyId);
       } catch (e) {
         console.warn('fetchBudgetById failed, will try localStorage:', e);
       }
@@ -644,6 +646,7 @@ function BudgetApp() {
       <DashboardPage
         company={COMPANIES[selectedCompanyId]}
         onBack={() => setCurrentView('budget-type')}
+        onEditBudget={handleEditBudget}
       />
     );
   }

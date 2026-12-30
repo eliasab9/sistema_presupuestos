@@ -6,6 +6,7 @@ import {
   customerStats,
   dormantCustomers,
   filterByPeriod,
+  followUpState,
   monthlySeries,
   percentOf,
   sumMoney,
@@ -32,6 +33,7 @@ function budget(over: Partial<BudgetSummary> & { daysAgo?: number }): BudgetSumm
     currency: 'ARS',
     total: 100,
     driveWebViewLink: null,
+    note: '',
     ...rest,
   };
 }
@@ -186,5 +188,13 @@ describe('unansweredBudgets', () => {
       budget({ number: 'medio', daysAgo: 20 }),
     ];
     expect(unansweredBudgets(list, NOW).map((b) => b.number)).toEqual(['viejo', 'medio']);
+  });
+});
+
+describe('followUpState', () => {
+  it('aprobado, sin respuesta o en espera', () => {
+    expect(followUpState(budget({ status: 'approved', daysAgo: 100 }), NOW)).toBe('approved');
+    expect(followUpState(budget({ daysAgo: 16 }), NOW)).toBe('unanswered');
+    expect(followUpState(budget({ daysAgo: 15 }), NOW)).toBe('waiting');
   });
 });

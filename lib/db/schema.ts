@@ -168,6 +168,20 @@ export const budgets = pgTable('budgets', {
   index('budgets_email_thread_id_idx').on(t.emailThreadId),
 ]);
 
+// ── budget_notes ──────────────────────────────────────────────────────────────
+// Nota de seguimiento de un presupuesto enviado (por qué no se aprobó, si sigue
+// pendiente). Tabla aparte para que una migración sin aplicar no rompa las
+// rutas de `budgets`, que seleccionan todas sus columnas.
+
+export const budgetNotes = pgTable('budget_notes', {
+  budgetId:  uuid('budget_id').primaryKey().references(() => budgets.id, { onDelete: 'cascade' }),
+  companyId: text('company_id').notNull(),
+  note:      text('note').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('budget_notes_company_id_idx').on(t.companyId),
+]);
+
 // ── work_items ────────────────────────────────────────────────────────────────
 // Trabajos frecuentes personalizados agregados por los vendedores.
 // companyId = null → compartido entre empresas (no se usa por ahora).

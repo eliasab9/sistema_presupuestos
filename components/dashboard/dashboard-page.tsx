@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import {
   ArrowLeft,
+  ChevronRight,
   CheckCircle2,
   ClipboardList,
   ExternalLink,
@@ -41,9 +42,10 @@ import {
   type CustomerStat,
   type DashboardKpis,
   type DashboardPeriod,
-  type MoneyByCurrency,
 } from '@/lib/dashboard/stats';
 import { COMPANIES, type Company, type CompanyId } from '@/types/budget';
+import { BudgetDetailList, type DetailKind } from './budget-detail-list';
+import { formatAgo, formatAmount, formatDate, formatMoney } from './format';
 
 type CompanyScope = CompanyId | 'all';
 type CustomerTab = 'top' | 'bottom' | 'dormant';
@@ -52,6 +54,8 @@ interface DashboardPageProps {
   /** Empresa desde la que se entró: es la que arranca seleccionada. */
   company: Company;
   onBack: () => void;
+  /** Abre un presupuesto en el editor (puede ser de la otra empresa). */
+  onEditBudget?: (budgetId: string, budgetType: 'reparacion' | 'equipo_nuevo', companyId: CompanyId) => void;
 }
 
 const COMPANY_IDS = Object.keys(COMPANIES) as CompanyId[];
@@ -78,38 +82,13 @@ const CHART_CONFIG = {
 
 const UNANSWERED_PAGE = 15;
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' });
-}
-
-function formatAmount(n: number, currency: 'ARS' | 'USD'): string {
-  const value = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(Math.round(n));
-  return currency === 'USD' ? `US$ ${value}` : `$ ${value}`;
-}
-
-/** Pesos y dólares por separado: nunca se suman entre sí. */
-function formatMoney(m: MoneyByCurrency): string {
-  const parts: string[] = [];
-  if (m.ARS > 0 || m.USD === 0) parts.push(formatAmount(m.ARS, 'ARS'));
-  if (m.USD > 0) parts.push(formatAmount(m.USD, 'USD'));
-  return parts.join(' + ');
-}
-
-function formatAgo(days: number): string {
-  if (days === 0) return 'hoy';
-  if (days === 1) return 'hace 1 día';
-  if (days < 60) return `hace ${days} días`;
-  const months = Math.floor(days / 30);
-  return months < 24 ? `hace ${months} meses` : `hace ${Math.floor(days / 365)} años`;
-}
-
-export function DashboardPage({ company, onBack }: DashboardPageProps) {
+export function DashboardPage({ company, onBack, onEditBudget }: DashboardPageProps) {
   const [scope, setScope] = useState<CompanyScope>(company.id);
   const [period, setPeriod] = useState<DashboardPeriod>('year');
   const [customerTab, setCustomerTab] = useState<CustomerTab>('top');
   const [showAllUnanswered, setShowAllUnanswered] = useState(false);
+  /** Sección abierta desde las tarjetas de valor; `null` = resumen. */
+  const [detail, setDetail] = useState<DetailKind | null>(null);
 
   const [data, setData] = useState<Record<CompanyId, BudgetSummary[]> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -126,6 +105,7 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
         next[id] = lists[i];
       });
       setData(next);
+      setNow(new Date());
     } catch (e) {
       console.error('No se pudo cargar el dashboard:', e);
       setError(true);
@@ -138,8 +118,27 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
     load();
   }, [load]);
 
+  // Al entrar o salir de una sección la lista arranca desde arriba.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [detail]);
+
+  // Un cambio ya guardado (estado o nota) se refleja sin volver a pedir todo.
+  const patchBudget = useCallback(
+    (target: BudgetSummary, patch: Partial<Pick<BudgetSummary, 'status' | 'note'>>) => {
+      setData((prev) =>
+        prev && {
+          ...prev,
+          [target.companyId]: prev[target.companyId].map((b) => (b.id === target.id ? { ...b, ...patch } : b)),
+        }
+      );
+    },
+    []
+  );
+
   // `now` se fija al cargar los datos: todos los cálculos usan el mismo instante.
-  const now = useMemo(() => new Date(), [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (se actualiza en `load`)
+  const [now, setNow] = useState(() => new Date());
 
   const allTime = useMemo<BudgetSummary[]>(() => {
     if (!data) return [];
@@ -261,7 +260,22 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
           </div>
         )}
 
-        {data && (
+        {data && detail && (
+          <BudgetDetailList
+            key={detail}
+            kind={detail}
+            budgets={inPeriod}
+            now={now}
+            showCompany={scope === 'all'}
+            accent={accent}
+            periodLabel={periodLabel}
+            onBack={() => setDetail(null)}
+            onEdit={onEditBudget}
+            onPatch={patchBudget}
+          />
+        )}
+
+        {data && !detail && (
           <>
             {/* Tarjetas */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -287,7 +301,7 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
               title="Valor aprobado vs. no aprobado"
               subtitle={`Importes netos, sin IVA · ${periodLabel}. Presupuestado: ${formatMoney(kpis.quoted)}`}
             >
-              <ValueSplit kpis={kpis} />
+              <ValueSplit kpis={kpis} onOpen={setDetail} />
             </Section>
 
             {/* Comparación por empresa */}
@@ -484,12 +498,24 @@ const VALUE_PARTS = [
   { key: 'waitingAmount', label: 'En espera', color: '#94a3b8' },
 ] as const;
 
+const VALUE_CARD_CLASS =
+  'group flex flex-col rounded-xl border p-3 text-left transition-colors hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400';
+
+function OpenHint({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="mt-auto pt-3 inline-flex items-center gap-1 text-xs font-semibold text-slate-700 group-hover:text-slate-900">
+      {children}
+      <ChevronRight className="h-3.5 w-3.5" />
+    </span>
+  );
+}
+
 /**
  * Cuánto de lo presupuestado se aprobó y cuánto no. Lo no aprobado se parte en
  * "sin respuesta" (ya pasó el plazo: es lo que se está perdiendo) y "en espera"
  * (todavía en plazo). Una barra por moneda: pesos y dólares no se mezclan.
  */
-function ValueSplit({ kpis }: { kpis: DashboardKpis }) {
+function ValueSplit({ kpis, onOpen }: { kpis: DashboardKpis; onOpen: (kind: DetailKind) => void }) {
   const notApproved = sumMoney(kpis.unansweredAmount, kpis.waitingAmount);
   const currencies = (['ARS', 'USD'] as const).filter((c) => kpis.quoted[c] > 0);
   const main = currencies[0] ?? 'ARS';
@@ -501,7 +527,7 @@ function ValueSplit({ kpis }: { kpis: DashboardKpis }) {
   return (
     <div className="space-y-4">
       <div className="grid sm:grid-cols-2 gap-3">
-        <div className="rounded-xl border p-3">
+        <button type="button" onClick={() => onOpen('approved')} className={VALUE_CARD_CLASS}>
           <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
             <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#15803d' }} />
             Aprobado · {kpis.approved} presupuesto{kpis.approved === 1 ? '' : 's'}
@@ -512,8 +538,9 @@ function ValueSplit({ kpis }: { kpis: DashboardKpis }) {
           <div className="text-xs text-muted-foreground">
             {percentOf(kpis.approvedAmount[main], kpis.quoted[main])}% del valor presupuestado
           </div>
-        </div>
-        <div className="rounded-xl border p-3">
+          <OpenHint>Ver los aprobados</OpenHint>
+        </button>
+        <button type="button" onClick={() => onOpen('notApproved')} className={VALUE_CARD_CLASS}>
           <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
             <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#b45309' }} />
             No aprobado · {kpis.pending} presupuesto{kpis.pending === 1 ? '' : 's'}
@@ -524,17 +551,18 @@ function ValueSplit({ kpis }: { kpis: DashboardKpis }) {
           <div className="text-xs text-muted-foreground">
             {percentOf(notApproved[main], kpis.quoted[main])}% del valor presupuestado
           </div>
-          <dl className="mt-2 pt-2 border-t text-xs space-y-1">
+          <div className="mt-2 pt-2 border-t text-xs space-y-1">
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-600">Sin respuesta, más de {UNANSWERED_AFTER_DAYS} días ({kpis.unanswered})</dt>
-              <dd className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.unansweredAmount)}</dd>
+              <span className="text-slate-600">Sin respuesta, más de {UNANSWERED_AFTER_DAYS} días ({kpis.unanswered})</span>
+              <span className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.unansweredAmount)}</span>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-slate-600">En espera, todavía en plazo ({kpis.pending - kpis.unanswered})</dt>
-              <dd className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.waitingAmount)}</dd>
+              <span className="text-slate-600">En espera, todavía en plazo ({kpis.pending - kpis.unanswered})</span>
+              <span className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.waitingAmount)}</span>
             </div>
-          </dl>
-        </div>
+          </div>
+          <OpenHint>Ver los no aprobados y sus notas</OpenHint>
+        </button>
       </div>
 
       {currencies.map((currency) => (

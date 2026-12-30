@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { budgets } from '@/lib/db/schema';
+import { budgets, budgetNotes } from '@/lib/db/schema';
 import { and, eq, ne, desc } from 'drizzle-orm';
 import { companyIdFromQuery, companyIdRequired } from '@/lib/api/company-scope';
 import type { BudgetSummary } from '@/lib/dashboard/stats';
@@ -38,6 +38,19 @@ export async function GET(request: Request) {
     .where(and(eq(budgets.companyId, companyId), ne(budgets.status, 'draft')))
     .orderBy(desc(budgets.sentAt));
 
+  // Las notas van en un pedido aparte y tolerante: si la tabla todavía no
+  // existe (migración 0006 sin aplicar) el dashboard carga igual, sin notas.
+  const notes = new Map<string, string>();
+  try {
+    const noteRows = await db
+      .select({ budgetId: budgetNotes.budgetId, note: budgetNotes.note })
+      .from(budgetNotes)
+      .where(eq(budgetNotes.companyId, companyId));
+    for (const n of noteRows) notes.set(n.budgetId, n.note);
+  } catch (e) {
+    console.error('No se pudieron leer las notas de presupuestos (¿falta la migración 0006?):', e);
+  }
+
   const result: BudgetSummary[] = rows.map((r) => {
     const customer = (r.customerSnapshot ?? {}) as { name?: unknown };
     const totalFinal = Number(r.totalFinal ?? 0);
@@ -53,6 +66,7 @@ export async function GET(request: Request) {
       // Equipo nuevo viejo podía guardar el total sólo en subtotal_items.
       total: totalFinal || Number(r.subtotalItems ?? 0),
       driveWebViewLink: r.driveWebViewLink,
+      note: notes.get(r.id) ?? '',
     };
   });
 

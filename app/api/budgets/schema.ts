@@ -59,3 +59,11 @@ export const budgetPatchSchema = z.object({
   fileName: z.string().nullish(),
   fileFormat: z.enum(['pdf', 'docx']).nullish(),
 });
+
+/** Largo máximo de la nota de seguimiento. */
+export const BUDGET_NOTE_MAX_LENGTH = 2000;
+
+/** Cuerpo de `PUT /api/budgets/:id/note`. Una nota vacía la borra. */
+export const budgetNotePutSchema = z.object({
+  note: z.string().trim().max(BUDGET_NOTE_MAX_LENGTH, `máximo ${BUDGET_NOTE_MAX_LENGTH} caracteres`),
+});

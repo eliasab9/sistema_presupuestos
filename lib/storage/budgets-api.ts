@@ -127,3 +127,24 @@ export async function fetchBudgetSummaries(companyId: CompanyId): Promise<Budget
   if (!res.ok) throw new Error(`fetchBudgetSummaries ${res.status}`);
   return res.json();
 }
+
+/**
+ * Guarda la nota de seguimiento de un presupuesto (vacía = borrarla). Devuelve
+ * el mensaje del servidor en el error para poder mostrarlo.
+ */
+export async function saveBudgetNote(id: string, companyId: CompanyId, note: string): Promise<void> {
+  const res = await fetch(
+    `/api/budgets/${encodeURIComponent(id)}/note?companyId=${encodeURIComponent(companyId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'manual',
+      body: JSON.stringify({ note }),
+    }
+  );
+  if (res.type === 'opaqueredirect') throw new Error('Sesión vencida. Volvé a iniciar sesión.');
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(body?.message || `No se pudo guardar la nota (${res.status}).`);
+  }
+}

@@ -18,6 +18,8 @@ export interface BudgetSummary {
   /** Importe neto, en la moneda del presupuesto. */
   total: number;
   driveWebViewLink: string | null;
+  /** Nota de seguimiento; '' si no tiene. */
+  note: string;
 }
 
 export type DashboardPeriod = 'month' | 'quarter' | 'year' | 'all';
@@ -79,6 +81,14 @@ export function filterByPeriod(
 
 export function isUnanswered(b: BudgetSummary, now: Date): boolean {
   return b.status === 'pending' && daysSince(b.sentAt, now) > UNANSWERED_AFTER_DAYS;
+}
+
+/** En qué situación está un presupuesto enviado. */
+export type FollowUpState = 'approved' | 'unanswered' | 'waiting';
+
+export function followUpState(b: BudgetSummary, now: Date): FollowUpState {
+  if (b.status === 'approved') return 'approved';
+  return isUnanswered(b, now) ? 'unanswered' : 'waiting';
 }
 
 export interface DashboardKpis {
