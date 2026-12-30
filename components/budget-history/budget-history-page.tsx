@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { openInNewTab } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -164,7 +165,7 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
 
   const handleOpenFile = (b: SentBudget) => {
     if (b.driveWebViewLink) {
-      window.open(b.driveWebViewLink, '_blank', 'noopener,noreferrer');
+      openInNewTab(b.driveWebViewLink);
       return;
     }
     toast.info('Este presupuesto no tiene archivo guardado en Drive.', {
@@ -413,14 +414,21 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
                       onClick={(e) => e.stopPropagation()}
                     >
                       {hasFile && (
+                        // Enlace de verdad: abre aunque `window.open` esté pisado.
                         <Button
+                          asChild
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-                          onClick={() => handleOpenFile(b)}
-                          title="Abrir archivo en Drive"
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
+                          <a
+                            href={b.driveWebViewLink!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Abrir archivo en Drive"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
                         </Button>
                       )}
                       {onEditBudget && (
