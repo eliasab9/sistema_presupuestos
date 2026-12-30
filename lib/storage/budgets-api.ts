@@ -3,6 +3,7 @@
 // API is the source of truth shared across devices.
 
 import type { Budget, BudgetStatus, CompanyId, NewEquipmentBudget } from '@/types/budget';
+import type { BudgetSummary } from '@/lib/dashboard/stats';
 
 /** Shape returned by GET /api/budgets — Budget plus Drive file metadata. */
 export type SentBudgetDTO = Budget & {
@@ -113,4 +114,16 @@ export async function updateBudgetStatusInDb(
 export async function deleteBudgetFromDb(id: string, companyId: CompanyId): Promise<void> {
   const res = await fetch(scopedPath(id, companyId), { method: 'DELETE' });
   if (!res.ok) throw new Error(`deleteBudgetFromDb ${res.status}`);
+}
+
+/** Cabeceras de los presupuestos enviados de una empresa, para el dashboard. */
+export async function fetchBudgetSummaries(companyId: CompanyId): Promise<BudgetSummary[]> {
+  const res = await fetch(`/api/budgets/summary?companyId=${encodeURIComponent(companyId)}`, {
+    cache: 'no-store',
+    // Igual que al guardar: un redirect a /login no es una lista vacía.
+    redirect: 'manual',
+  });
+  if (res.type === 'opaqueredirect') throw new Error('fetchBudgetSummaries redirect (sesión vencida)');
+  if (!res.ok) throw new Error(`fetchBudgetSummaries ${res.status}`);
+  return res.json();
 }

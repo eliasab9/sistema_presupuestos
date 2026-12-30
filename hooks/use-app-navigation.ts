@@ -13,7 +13,8 @@ export type AppView =
   | 'customers'
   | 'budget'
   | 'new-equipment'
-  | 'history';
+  | 'history'
+  | 'dashboard';
 
 export interface AppNavigation {
   currentView: AppView;

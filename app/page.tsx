@@ -33,6 +33,7 @@ import { fetchBudgetById, syncSentBudgetToDb } from '@/lib/storage/budgets-api';
 import { buildBudgetFileName } from '@/lib/delivery/file-builder';
 import { GoogleDriveUploadButton } from '@/components/ui/google-drive-upload-button';
 import { BudgetHistoryPage } from '@/components/budget-history/budget-history-page';
+import { DashboardPage } from '@/components/dashboard/dashboard-page';
 import { CompanySelector } from '@/components/wizard/company-selector';
 import { BudgetTypeSelector } from '@/components/wizard/budget-type-selector';
 import { useAppNavigation } from '@/hooks/use-app-navigation';
@@ -421,6 +422,7 @@ function BudgetApp() {
         onBack={handleBackToCompany}
         onSelect={handleSelectBudgetType}
         onHistory={() => setCurrentView('history')}
+        onDashboard={() => setCurrentView('dashboard')}
       />
     );
   }
@@ -633,6 +635,16 @@ function BudgetApp() {
           <span>Equipo Nuevo</span>
         </footer>
       </div>
+    );
+  }
+
+  // Dashboard view
+  if (currentView === 'dashboard') {
+    return (
+      <DashboardPage
+        company={COMPANIES[selectedCompanyId]}
+        onBack={() => setCurrentView('budget-type')}
+      />
     );
   }
 

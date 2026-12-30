@@ -1,4 +1,4 @@
-import { ArrowLeft, Wrench, Package, ClipboardList } from 'lucide-react';
+import { ArrowLeft, Wrench, Package, ClipboardList, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { Company, BudgetType } from '@/types/budget';
 
@@ -7,6 +7,7 @@ interface BudgetTypeSelectorProps {
   onBack: () => void;
   onSelect: (type: BudgetType) => void;
   onHistory: () => void;
+  onDashboard: () => void;
 }
 
 const BUDGET_TYPES = [
@@ -24,7 +25,7 @@ const BUDGET_TYPES = [
   },
 ] as const;
 
-export function BudgetTypeSelector({ company, onBack, onSelect, onHistory }: BudgetTypeSelectorProps) {
+export function BudgetTypeSelector({ company, onBack, onSelect, onHistory, onDashboard }: BudgetTypeSelectorProps) {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100">
       <header className="bg-white border-b shadow-sm">
@@ -56,7 +57,11 @@ export function BudgetTypeSelector({ company, onBack, onSelect, onHistory }: Bud
               <p className="text-xs text-muted-foreground">{company.subtitle}</p>
             </div>
           </button>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="outline" size="sm" className="rounded-xl" onClick={onDashboard}>
+              <BarChart3 className="h-4 w-4 mr-1.5" />
+              Dashboard
+            </Button>
             <Button variant="outline" size="sm" className="rounded-xl" onClick={onHistory}>
               <ClipboardList className="h-4 w-4 mr-1.5" />
               Estado

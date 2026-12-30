@@ -1,0 +1,563 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ClipboardList,
+  ExternalLink,
+  Hourglass,
+  Loader2,
+  RefreshCw,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from '@/components/ui/chart';
+import { fetchBudgetSummaries } from '@/lib/storage/budgets-api';
+import {
+  bottomCustomers,
+  computeKpis,
+  customerStats,
+  daysSince,
+  dormantCustomers,
+  filterByPeriod,
+  monthlySeries,
+  topCustomers,
+  unansweredBudgets,
+  DORMANT_AFTER_DAYS,
+  DORMANT_MIN_BUDGETS,
+  UNANSWERED_AFTER_DAYS,
+  type BudgetSummary,
+  type CustomerStat,
+  type DashboardPeriod,
+  type MoneyByCurrency,
+} from '@/lib/dashboard/stats';
+import { COMPANIES, type Company, type CompanyId } from '@/types/budget';
+
+type CompanyScope = CompanyId | 'all';
+type CustomerTab = 'top' | 'bottom' | 'dormant';
+
+interface DashboardPageProps {
+  /** Empresa desde la que se entró: es la que arranca seleccionada. */
+  company: Company;
+  onBack: () => void;
+}
+
+const COMPANY_IDS = Object.keys(COMPANIES) as CompanyId[];
+
+const PERIODS: { value: DashboardPeriod; label: string }[] = [
+  { value: 'month', label: 'Este mes' },
+  { value: 'quarter', label: 'Últimos 3 meses' },
+  { value: 'year', label: 'Este año' },
+  { value: 'all', label: 'Todo' },
+];
+
+const CUSTOMER_TABS: { value: CustomerTab; label: string }[] = [
+  { value: 'top', label: 'Más presupuestados' },
+  { value: 'bottom', label: 'Menos presupuestados' },
+  { value: 'dormant', label: 'Dormidos' },
+];
+
+// Dos series: se distinguen por color y por la leyenda. Son los dos primeros
+// tonos de la paleta categórica (azul / naranja), no colores de estado.
+const CHART_CONFIG = {
+  sent: { label: 'Enviados', color: '#257de0' },
+  approved: { label: 'Aprobados', color: '#f47230' },
+} satisfies ChartConfig;
+
+const UNANSWERED_PAGE = 15;
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
+function formatAmount(n: number, currency: 'ARS' | 'USD'): string {
+  const value = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(Math.round(n));
+  return currency === 'USD' ? `US$ ${value}` : `$ ${value}`;
+}
+
+/** Pesos y dólares por separado: nunca se suman entre sí. */
+function formatMoney(m: MoneyByCurrency): string {
+  const parts: string[] = [];
+  if (m.ARS > 0 || m.USD === 0) parts.push(formatAmount(m.ARS, 'ARS'));
+  if (m.USD > 0) parts.push(formatAmount(m.USD, 'USD'));
+  return parts.join(' + ');
+}
+
+function formatAgo(days: number): string {
+  if (days === 0) return 'hoy';
+  if (days === 1) return 'hace 1 día';
+  if (days < 60) return `hace ${days} días`;
+  const months = Math.floor(days / 30);
+  return months < 24 ? `hace ${months} meses` : `hace ${Math.floor(days / 365)} años`;
+}
+
+export function DashboardPage({ company, onBack }: DashboardPageProps) {
+  const [scope, setScope] = useState<CompanyScope>(company.id);
+  const [period, setPeriod] = useState<DashboardPeriod>('year');
+  const [customerTab, setCustomerTab] = useState<CustomerTab>('top');
+  const [showAllUnanswered, setShowAllUnanswered] = useState(false);
+
+  const [data, setData] = useState<Record<CompanyId, BudgetSummary[]> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      // Un pedido por empresa: la API nunca devuelve las dos mezcladas.
+      const lists = await Promise.all(COMPANY_IDS.map((id) => fetchBudgetSummaries(id)));
+      const next = {} as Record<CompanyId, BudgetSummary[]>;
+      COMPANY_IDS.forEach((id, i) => {
+        next[id] = lists[i];
+      });
+      setData(next);
+    } catch (e) {
+      console.error('No se pudo cargar el dashboard:', e);
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // `now` se fija al cargar los datos: todos los cálculos usan el mismo instante.
+  const now = useMemo(() => new Date(), [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const allTime = useMemo<BudgetSummary[]>(() => {
+    if (!data) return [];
+    return scope === 'all' ? COMPANY_IDS.flatMap((id) => data[id]) : data[scope];
+  }, [data, scope]);
+
+  const inPeriod = useMemo(() => filterByPeriod(allTime, period, now), [allTime, period, now]);
+  const kpis = useMemo(() => computeKpis(inPeriod, now), [inPeriod, now]);
+  const series = useMemo(() => monthlySeries(allTime, now, 12), [allTime, now]);
+  const unanswered = useMemo(() => unansweredBudgets(inPeriod, now), [inPeriod, now]);
+
+  const customers = useMemo<CustomerStat[]>(() => {
+    if (customerTab === 'dormant') return dormantCustomers(customerStats(allTime, now));
+    const stats = customerStats(inPeriod, now);
+    return customerTab === 'top' ? topCustomers(stats) : bottomCustomers(stats);
+  }, [customerTab, allTime, inPeriod, now]);
+
+  const perCompany = useMemo(
+    () =>
+      COMPANY_IDS.map((id) => ({
+        company: COMPANIES[id],
+        kpis: computeKpis(filterByPeriod(data?.[id] ?? [], period, now), now),
+      })),
+    [data, period, now]
+  );
+
+  const accent = scope === 'all' ? '#334155' : COMPANIES[scope].primaryColor;
+  const periodLabel = PERIODS.find((p) => p.value === period)?.label ?? '';
+  const visibleUnanswered = showAllUnanswered ? unanswered : unanswered.slice(0, UNANSWERED_PAGE);
+  const hasChartData = series.some((p) => p.sent > 0);
+
+  const tiles = [
+    { label: 'Enviados', value: String(kpis.sent), hint: periodLabel, icon: ClipboardList, color: accent },
+    {
+      label: 'Aprobados',
+      value: String(kpis.approved),
+      hint: `${kpis.approvalRate}% de los enviados`,
+      icon: CheckCircle2,
+      color: '#15803d',
+    },
+    {
+      label: 'Sin respuesta',
+      value: String(kpis.unanswered),
+      hint: `pendientes hace más de ${UNANSWERED_AFTER_DAYS} días`,
+      icon: Hourglass,
+      color: '#b45309',
+    },
+    {
+      label: 'Tasa de aprobación',
+      value: `${kpis.approvalRate}%`,
+      hint: `${kpis.pending} pendientes en total`,
+      icon: TrendingUp,
+      color: '#4f46e5',
+    },
+  ];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50">
+      <header className="bg-white border-b shadow-sm sticky top-0 z-10">
+        <div
+          className="h-1"
+          style={{ background: `linear-gradient(90deg, ${company.primaryColor}, ${company.secondaryColor})` }}
+        />
+        <div className="px-4 py-3 flex items-center gap-3">
+          <Button variant="ghost" size="icon" onClick={onBack} className="rounded-xl shrink-0" title="Volver">
+            <ArrowLeft className="h-5 w-5" />
+          </Button>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-base font-bold leading-tight truncate text-slate-800">Dashboard</h1>
+            <p className="text-xs text-muted-foreground">Presupuestos enviados, aprobados y clientes</p>
+          </div>
+          <Button variant="outline" size="sm" className="rounded-xl" onClick={load} disabled={loading}>
+            {loading ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-1.5" />}
+            Actualizar
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex-1 max-w-5xl w-full mx-auto px-4 py-6 space-y-6">
+        {/* Filtros: una sola fila, arriba de todo */}
+        <div className="bg-white rounded-2xl border shadow-sm p-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <FilterGroup
+            label="Empresa"
+            value={scope}
+            onChange={(v) => {
+              setScope(v);
+              setShowAllUnanswered(false);
+            }}
+            accent={accent}
+            options={[
+              ...COMPANY_IDS.map((id) => ({ value: id as CompanyScope, label: COMPANIES[id].name })),
+              { value: 'all' as CompanyScope, label: 'Ambas' },
+            ]}
+          />
+          <FilterGroup
+            label="Período"
+            value={period}
+            onChange={(v) => {
+              setPeriod(v);
+              setShowAllUnanswered(false);
+            }}
+            accent={accent}
+            options={PERIODS}
+          />
+        </div>
+
+        {error && (
+          <div className="bg-white rounded-2xl border border-red-200 shadow-sm p-4 text-sm text-red-700 flex items-center justify-between gap-3">
+            <span>No se pudieron cargar los presupuestos. Revisá la conexión y volvé a intentar.</span>
+            <Button variant="outline" size="sm" className="rounded-xl shrink-0" onClick={load}>
+              Reintentar
+            </Button>
+          </div>
+        )}
+
+        {!data && loading && (
+          <div className="bg-white rounded-2xl border shadow-sm py-16 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Cargando presupuestos…
+          </div>
+        )}
+
+        {data && (
+          <>
+            {/* Tarjetas */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {tiles.map(({ label, value, hint, icon: Icon, color }) => (
+                <div key={label} className="bg-white rounded-2xl border shadow-sm p-4 flex items-start gap-3">
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: `${color}15` }}
+                  >
+                    <Icon className="h-4 w-4" style={{ color }} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-2xl font-bold text-slate-800 leading-tight tabular-nums">{value}</div>
+                    <div className="text-xs font-medium text-slate-600 leading-snug">{label}</div>
+                    <div className="text-xs text-muted-foreground leading-snug">{hint}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Montos */}
+            <div className="grid sm:grid-cols-2 gap-3">
+              {[
+                { label: 'Monto presupuestado', value: formatMoney(kpis.quoted) },
+                { label: 'Monto aprobado', value: formatMoney(kpis.approvedAmount) },
+              ].map(({ label, value }) => (
+                <div key={label} className="bg-white rounded-2xl border shadow-sm p-4 flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-slate-100">
+                    <Wallet className="h-4 w-4 text-slate-600" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xl font-bold text-slate-800 leading-tight tabular-nums break-words">{value}</div>
+                    <div className="text-xs font-medium text-slate-600 leading-snug">{label}</div>
+                    <div className="text-xs text-muted-foreground leading-snug">Neto, sin IVA · {periodLabel}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Comparación por empresa */}
+            <Section title="Por empresa" subtitle={periodLabel}>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-xs text-muted-foreground border-b">
+                      <th className="text-left font-medium py-2 pr-3">Empresa</th>
+                      <th className="text-right font-medium py-2 px-3">Enviados</th>
+                      <th className="text-right font-medium py-2 px-3">Aprobados</th>
+                      <th className="text-right font-medium py-2 px-3">Sin respuesta</th>
+                      <th className="text-right font-medium py-2 px-3">Tasa</th>
+                      <th className="text-right font-medium py-2 pl-3">Presupuestado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {perCompany.map(({ company: c, kpis: k }) => (
+                      <tr key={c.id} className="border-b last:border-0">
+                        <td className="py-2.5 pr-3">
+                          <span className="inline-flex items-center gap-2 font-medium text-slate-800">
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.primaryColor }} />
+                            {c.name}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{k.sent}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{k.approved}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{k.unanswered}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{k.approvalRate}%</td>
+                        <td className="py-2.5 pl-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.quoted)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Section>
+
+            {/* Evolución */}
+            <Section
+              title="Evolución mensual"
+              subtitle="Últimos 12 meses. Los aprobados se cuentan en el mes en que se envió el presupuesto."
+            >
+              {hasChartData ? (
+                <ChartContainer config={CHART_CONFIG} className="aspect-auto h-64 w-full">
+                  <BarChart data={series} barGap={2} barCategoryGap="22%" margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                    <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} interval="preserveStartEnd" />
+                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={40} />
+                    <ChartTooltip cursor={{ fill: 'rgba(100,116,139,0.08)' }} content={<ChartTooltipContent />} />
+                    <ChartLegend content={<ChartLegendContent />} />
+                    <Bar dataKey="sent" fill="var(--color-sent)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                    <Bar dataKey="approved" fill="var(--color-approved)" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                  </BarChart>
+                </ChartContainer>
+              ) : (
+                <EmptyRow text="No hay presupuestos enviados en los últimos 12 meses." />
+              )}
+            </Section>
+
+            {/* Clientes */}
+            <Section
+              title="Clientes"
+              subtitle={
+                customerTab === 'dormant'
+                  ? `Con ${DORMANT_MIN_BUDGETS} o más presupuestos en el historial y ninguno hace más de ${DORMANT_AFTER_DAYS} días. Son los que conviene contactar.`
+                  : `${periodLabel}. Sólo aparecen clientes con al menos un presupuesto en el período.`
+              }
+              actions={
+                <div className="flex flex-wrap gap-1.5">
+                  {CUSTOMER_TABS.map((t) => (
+                    <Chip key={t.value} active={customerTab === t.value} accent={accent} onClick={() => setCustomerTab(t.value)}>
+                      {t.label}
+                    </Chip>
+                  ))}
+                </div>
+              }
+            >
+              {customers.length === 0 ? (
+                <EmptyRow
+                  text={customerTab === 'dormant' ? 'No hay clientes dormidos.' : 'No hay presupuestos en este período.'}
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs text-muted-foreground border-b">
+                        <th className="text-left font-medium py-2 pr-3">Cliente</th>
+                        <th className="text-right font-medium py-2 px-3">Presupuestos</th>
+                        <th className="text-right font-medium py-2 px-3">Aprobados</th>
+                        <th className="text-right font-medium py-2 px-3">Monto</th>
+                        <th className="text-right font-medium py-2 pl-3">Último</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {customers.map((c) => (
+                        <tr key={c.key} className="border-b last:border-0">
+                          <td className="py-2.5 pr-3 font-medium text-slate-800">{c.name}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{c.count}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                            {c.approved} <span className="text-muted-foreground">({c.approvalRate}%)</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatMoney(c.quoted)}</td>
+                          <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                            {formatDate(c.lastSentAt)}{' '}
+                            <span className="text-muted-foreground">· {formatAgo(c.daysSinceLast)}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Section>
+
+            {/* Sin respuesta */}
+            <Section
+              title={`Sin respuesta (${unanswered.length})`}
+              subtitle={`Pendientes enviados hace más de ${UNANSWERED_AFTER_DAYS} días, del más viejo al más nuevo · ${periodLabel}`}
+            >
+              {unanswered.length === 0 ? (
+                <EmptyRow text="No hay presupuestos sin respuesta en este período." />
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-xs text-muted-foreground border-b">
+                          <th className="text-left font-medium py-2 pr-3">N°</th>
+                          <th className="text-left font-medium py-2 px-3">Cliente</th>
+                          {scope === 'all' && <th className="text-left font-medium py-2 px-3">Empresa</th>}
+                          <th className="text-right font-medium py-2 px-3">Enviado</th>
+                          <th className="text-right font-medium py-2 px-3">Monto</th>
+                          <th className="py-2 pl-3" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleUnanswered.map((b) => (
+                          <tr key={b.id} className="border-b last:border-0">
+                            <td className="py-2.5 pr-3 font-medium text-slate-800 tabular-nums whitespace-nowrap">{b.number || '—'}</td>
+                            <td className="py-2.5 px-3">{b.customerName || 'Sin cliente'}</td>
+                            {scope === 'all' && (
+                              <td className="py-2.5 px-3 whitespace-nowrap">{COMPANIES[b.companyId].name}</td>
+                            )}
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              {formatDate(b.sentAt)}{' '}
+                              <span className="text-muted-foreground">· {formatAgo(daysSince(b.sentAt, now))}</span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                              {formatAmount(b.total, b.currency)}
+                            </td>
+                            <td className="py-1 pl-3 text-right">
+                              {b.driveWebViewLink && (
+                                <a
+                                  href={b.driveWebViewLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Abrir archivo en Drive"
+                                  className="inline-flex items-center justify-center w-7 h-7 align-middle rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                                >
+                                  <ExternalLink className="h-4 w-4" />
+                                </a>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {unanswered.length > UNANSWERED_PAGE && (
+                    <div className="pt-3 text-center">
+                      <Button variant="ghost" size="sm" className="rounded-xl" onClick={() => setShowAllUnanswered((v) => !v)}>
+                        {showAllUnanswered ? 'Ver menos' : `Ver los ${unanswered.length}`}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </Section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Section({
+  title,
+  subtitle,
+  actions,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="bg-white rounded-2xl border shadow-sm p-4 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
+          {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
+        </div>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function EmptyRow({ text }: { text: string }) {
+  return <p className="py-8 text-center text-sm text-muted-foreground">{text}</p>;
+}
+
+function Chip({
+  active,
+  accent,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  accent: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`px-3 py-1.5 rounded-full border text-sm font-medium transition-all ${
+        active ? 'border-transparent text-white shadow-sm' : 'bg-transparent text-slate-600 border-slate-200 hover:border-slate-300'
+      }`}
+      style={active ? { backgroundColor: accent } : undefined}
+    >
+      {children}
+    </button>
+  );
+}
+
+function FilterGroup<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+  accent,
+}: {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: { value: T; label: string }[];
+  accent: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      {options.map((o) => (
+        <Chip key={o.value} active={value === o.value} accent={accent} onClick={() => onChange(o.value)}>
+          {o.label}
+        </Chip>
+      ))}
+    </div>
+  );
+}
