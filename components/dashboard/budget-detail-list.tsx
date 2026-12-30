@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, ExternalLink, Loader2, Pencil, RotateCcw, Search, StickyNote } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ExternalLink, Loader2, Pencil, RotateCcw, Search, StickyNote, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,16 +11,21 @@ import { setBudgetStatus } from '@/lib/storage/budgets';
 import {
   computeKpis,
   customerKey,
+  daysBetween,
   daysSince,
   followUpState,
   UNANSWERED_AFTER_DAYS,
   type BudgetSummary,
   type FollowUpState,
 } from '@/lib/dashboard/stats';
-import { COMPANIES, type CompanyId } from '@/types/budget';
+import { COMPANIES, LOSS_REASONS, type BudgetStatus, type CompanyId, type LossReason } from '@/types/budget';
 import { formatAgo, formatAmount, formatDate, formatMoney } from './format';
 
-export type DetailKind = 'approved' | 'notApproved';
+/** Cada sección lista los presupuestos de un estado. */
+export type DetailKind = 'approved' | 'rejected' | 'pending';
+
+/** Lo que cambia en un presupuesto desde estas listas. */
+export type BudgetPatch = Partial<Pick<BudgetSummary, 'status' | 'note' | 'decidedAt' | 'lossReason'>>;
 type StateFilter = 'all' | 'unanswered' | 'waiting';
 type NoteFilter = 'all' | 'with' | 'without';
 
@@ -29,8 +34,33 @@ const PAGE_SIZE = 30;
 
 const STATE_BADGE: Record<FollowUpState, { label: string; className: string }> = {
   approved: { label: 'Aprobado', className: 'bg-green-50 text-green-800 border-green-200' },
+  rejected: { label: 'Rechazado', className: 'bg-red-50 text-red-800 border-red-200' },
   unanswered: { label: 'Sin respuesta', className: 'bg-amber-50 text-amber-800 border-amber-200' },
   waiting: { label: 'En espera', className: 'bg-slate-100 text-slate-700 border-slate-200' },
+};
+
+const DETAIL_TEXT: Record<DetailKind, { title: string; empty: string; notePlaceholder: string }> = {
+  approved: {
+    title: 'Presupuestos aprobados',
+    empty: 'No hay presupuestos aprobados en este período.',
+    notePlaceholder: 'Nota sobre este presupuesto…',
+  },
+  rejected: {
+    title: 'Presupuestos rechazados',
+    empty: 'No hay presupuestos rechazados en este período.',
+    notePlaceholder: 'Detalle de por qué no se aprobó…',
+  },
+  pending: {
+    title: 'Presupuestos pendientes',
+    empty: 'No hay presupuestos pendientes en este período.',
+    notePlaceholder: 'En qué quedó: si sigue pendiente, qué falta, cuándo volver a llamar…',
+  },
+};
+
+const STATUS_DONE_TEXT: Record<BudgetStatus, string> = {
+  approved: 'marcado como aprobado',
+  rejected: 'marcado como rechazado',
+  pending: 'vuelto a pendiente',
 };
 
 interface BudgetDetailListProps {
@@ -45,7 +75,7 @@ interface BudgetDetailListProps {
   onBack: () => void;
   onEdit?: (budgetId: string, budgetType: 'reparacion' | 'equipo_nuevo', companyId: CompanyId) => void;
   /** Refleja en el dashboard un cambio ya guardado en el servidor. */
-  onPatch: (budget: BudgetSummary, patch: Partial<Pick<BudgetSummary, 'status' | 'note'>>) => void;
+  onPatch: (budget: BudgetSummary, patch: BudgetPatch) => void;
 }
 
 export function BudgetDetailList({
@@ -65,28 +95,28 @@ export function BudgetDetailList({
   const [visible, setVisible] = useState(PAGE_SIZE);
 
   const ofKind = useMemo(
-    () => budgets.filter((b) => (kind === 'approved') === (b.status === 'approved')),
+    () => budgets.filter((b) => b.status === kind),
     [budgets, kind]
   );
 
   const filtered = useMemo(() => {
     const q = customerKey(search);
     const list = ofKind.filter((b) => {
-      if (kind === 'notApproved' && stateFilter !== 'all' && followUpState(b, now) !== stateFilter) return false;
+      if (kind === 'pending' && stateFilter !== 'all' && followUpState(b, now) !== stateFilter) return false;
       if (noteFilter === 'with' && !b.note) return false;
       if (noteFilter === 'without' && b.note) return false;
       if (q && !customerKey(b.customerName).includes(q) && !b.number.toLowerCase().includes(q)) return false;
       return true;
     });
-    // No aprobados: primero los que hace más que esperan. Aprobados: los más nuevos.
+    // Pendientes: primero los que hace más que esperan. El resto: los más nuevos.
     return list.sort((a, b) =>
-      kind === 'approved' ? b.sentAt.localeCompare(a.sentAt) : a.sentAt.localeCompare(b.sentAt)
+      kind === 'pending' ? a.sentAt.localeCompare(b.sentAt) : b.sentAt.localeCompare(a.sentAt)
     );
   }, [ofKind, kind, stateFilter, noteFilter, search, now]);
 
   const totals = useMemo(() => computeKpis(filtered, now), [filtered, now]);
   const unansweredCount = ofKind.filter((b) => followUpState(b, now) === 'unanswered').length;
-  const title = kind === 'approved' ? 'Presupuestos aprobados' : 'Presupuestos no aprobados';
+  const title = DETAIL_TEXT[kind].title;
 
   const resetPage = () => setVisible(PAGE_SIZE);
 
@@ -103,13 +133,13 @@ export function BudgetDetailList({
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
             {periodLabel} · {formatMoney(totals.quoted)} netos, sin IVA
-            {kind === 'notApproved' && ' · Del que hace más que espera al más nuevo'}
+            {kind === 'pending' && ' · Del que hace más que espera al más nuevo'}
           </p>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {kind === 'notApproved' && (
+        {kind === 'pending' && (
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
@@ -171,9 +201,7 @@ export function BudgetDetailList({
       {filtered.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
           {ofKind.length === 0
-            ? kind === 'approved'
-              ? 'No hay presupuestos aprobados en este período.'
-              : 'No hay presupuestos sin aprobar en este período.'
+            ? DETAIL_TEXT[kind].empty
             : 'Ningún presupuesto coincide con los filtros.'}
         </p>
       ) : (
@@ -222,6 +250,7 @@ function BudgetRow({
   const [draft, setDraft] = useState(b.note);
   const [savingNote, setSavingNote] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [pickingReason, setPickingReason] = useState(false);
 
   const badge = STATE_BADGE[followUpState(b, now)];
 
@@ -246,25 +275,37 @@ function BudgetRow({
     }
   };
 
-  const handleToggleStatus = async () => {
-    const next = b.status === 'approved' ? 'pending' : 'approved';
+  /**
+   * Cambia el estado. `lossReason` sólo aplica al rechazar; pasar el mismo
+   * estado con otro motivo corrige el motivo y conserva la fecha.
+   */
+  const changeStatus = async (next: BudgetStatus, lossReason: LossReason | null = null) => {
     setSavingStatus(true);
     try {
-      await updateBudgetStatusInDb(b.id, next, b.companyId);
+      await updateBudgetStatusInDb(b.id, next, b.companyId, lossReason);
       setBudgetStatus(b.id, next); // copia local que usa "Estado de presupuestos"
-      onPatch(b, { status: next });
+      const sameStatus = next === b.status;
+      onPatch(b, {
+        status: next,
+        lossReason: next === 'rejected' ? lossReason : null,
+        decidedAt: next === 'pending' ? null : sameStatus ? b.decidedAt : new Date().toISOString(),
+      });
       toast.success(
-        next === 'approved'
-          ? `Presupuesto ${b.number} marcado como aprobado`
-          : `Presupuesto ${b.number} vuelto a pendiente`
+        sameStatus ? `Motivo del presupuesto ${b.number} actualizado` : `Presupuesto ${b.number} ${STATUS_DONE_TEXT[next]}`
       );
+      // Si cambió de estado la fila deja esta lista; si no, sigue acá.
+      if (sameStatus) {
+        setSavingStatus(false);
+        setPickingReason(false);
+      }
     } catch (e) {
       console.error('No se pudo cambiar el estado:', e);
       toast.error('No se pudo cambiar el estado del presupuesto');
       setSavingStatus(false);
     }
-    // Si salió bien la fila deja esta lista, así que no hace falta apagar el spinner.
   };
+
+  const decidedDays = daysBetween(b.sentAt, b.decidedAt);
 
   return (
     <li className="rounded-xl border p-3 space-y-2.5">
@@ -288,6 +329,19 @@ function BudgetRow({
             {b.budgetType === 'equipo_nuevo' ? 'Equipo nuevo' : 'Reparación'} · Enviado el {formatDate(b.sentAt)} (
             {formatAgo(daysSince(b.sentAt, now))})
           </div>
+          {b.status !== 'pending' && (
+            <div className="text-xs text-slate-600 mt-0.5">
+              {b.status === 'approved' ? 'Aprobado' : 'Rechazado'}
+              {b.decidedAt
+                ? ` el ${formatDate(b.decidedAt)}${
+                    decidedDays === null ? '' : decidedDays === 0 ? ', el mismo día del envío' : `, a los ${decidedDays} día${decidedDays === 1 ? '' : 's'} del envío`
+                  }`
+                : ' (sin fecha registrada)'}
+              {b.status === 'rejected' && (
+                <> · Motivo: <span className="font-medium text-slate-800">{b.lossReason ? LOSS_REASONS[b.lossReason] : 'sin indicar'}</span></>
+              )}
+            </div>
+          )}
         </div>
         <div className="text-right">
           <div className="text-base font-bold text-slate-800 tabular-nums whitespace-nowrap">
@@ -312,17 +366,55 @@ function BudgetRow({
             Abrir presupuesto
           </Button>
         )}
-        <Button variant="outline" size="sm" className="rounded-xl" onClick={handleToggleStatus} disabled={savingStatus}>
-          {savingStatus ? (
-            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-          ) : kind === 'approved' ? (
-            <RotateCcw className="h-4 w-4 mr-1.5" />
-          ) : (
+        {b.status !== 'approved' && (
+          <Button variant="outline" size="sm" className="rounded-xl" onClick={() => changeStatus('approved')} disabled={savingStatus}>
             <CheckCircle2 className="h-4 w-4 mr-1.5" />
-          )}
-          {kind === 'approved' ? 'Volver a pendiente' : 'Marcar aprobado'}
-        </Button>
+            Marcar aprobado
+          </Button>
+        )}
+        {b.status === 'pending' && (
+          <Button variant="outline" size="sm" className="rounded-xl" onClick={() => setPickingReason((v) => !v)} disabled={savingStatus}>
+            <XCircle className="h-4 w-4 mr-1.5" />
+            Marcar rechazado
+          </Button>
+        )}
+        {b.status === 'rejected' && (
+          <Button variant="outline" size="sm" className="rounded-xl" onClick={() => setPickingReason((v) => !v)} disabled={savingStatus}>
+            Cambiar motivo
+          </Button>
+        )}
+        {b.status !== 'pending' && (
+          <Button variant="outline" size="sm" className="rounded-xl" onClick={() => changeStatus('pending')} disabled={savingStatus}>
+            <RotateCcw className="h-4 w-4 mr-1.5" />
+            Volver a pendiente
+          </Button>
+        )}
+        {savingStatus && <Loader2 className="h-4 w-4 animate-spin text-slate-500" />}
       </div>
+
+      {pickingReason && (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
+          <div className="text-xs font-medium text-slate-700">¿Por qué no se aprobó?</div>
+          <div className="flex flex-wrap gap-1.5">
+            {(Object.keys(LOSS_REASONS) as LossReason[]).map((reason) => (
+              <Button
+                key={reason}
+                variant={b.lossReason === reason ? 'default' : 'outline'}
+                size="sm"
+                className="rounded-full h-8"
+                disabled={savingStatus}
+                onClick={() => changeStatus('rejected', reason)}
+              >
+                {LOSS_REASONS[reason]}
+              </Button>
+            ))}
+            <Button variant="ghost" size="sm" className="rounded-full h-8" disabled={savingStatus} onClick={() => setPickingReason(false)}>
+              Cancelar
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">El detalle lo podés dejar en la nota.</p>
+        </div>
+      )}
 
       {editingNote ? (
         <div className="space-y-2">
@@ -333,11 +425,7 @@ function BudgetRow({
             rows={3}
             autoFocus
             aria-label={`Nota del presupuesto ${b.number}`}
-            placeholder={
-              kind === 'approved'
-                ? 'Nota sobre este presupuesto…'
-                : 'Por qué no se aprobó, o si todavía está pendiente de aprobar…'
-            }
+            placeholder={DETAIL_TEXT[kind].notePlaceholder}
             className="rounded-xl text-sm"
           />
           <div className="flex items-center gap-2">

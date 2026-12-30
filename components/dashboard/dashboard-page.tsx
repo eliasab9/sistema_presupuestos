@@ -9,9 +9,9 @@ import {
   ClipboardList,
   ExternalLink,
   Hourglass,
+  XCircle,
   Loader2,
   RefreshCw,
-  TrendingUp,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,6 +30,7 @@ import {
   daysSince,
   dormantCustomers,
   filterByPeriod,
+  lossReasonStats,
   monthlySeries,
   percentOf,
   sumMoney,
@@ -43,8 +44,8 @@ import {
   type DashboardKpis,
   type DashboardPeriod,
 } from '@/lib/dashboard/stats';
-import { COMPANIES, type Company, type CompanyId } from '@/types/budget';
-import { BudgetDetailList, type DetailKind } from './budget-detail-list';
+import { COMPANIES, LOSS_REASONS, type Company, type CompanyId } from '@/types/budget';
+import { BudgetDetailList, type BudgetPatch, type DetailKind } from './budget-detail-list';
 import { formatAgo, formatAmount, formatDate, formatMoney } from './format';
 
 type CompanyScope = CompanyId | 'all';
@@ -125,7 +126,7 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
 
   // Un cambio ya guardado (estado o nota) se refleja sin volver a pedir todo.
   const patchBudget = useCallback(
-    (target: BudgetSummary, patch: Partial<Pick<BudgetSummary, 'status' | 'note'>>) => {
+    (target: BudgetSummary, patch: BudgetPatch) => {
       setData((prev) =>
         prev && {
           ...prev,
@@ -175,25 +176,28 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
     {
       label: 'Aprobados',
       value: String(kpis.approved),
-      hint: `${kpis.approvalRate}% de los enviados`,
+      hint:
+        `${kpis.approvalRate}% de los enviados` +
+        (kpis.avgDaysToApprove === null ? '' : ` · en promedio a los ${kpis.avgDaysToApprove} días`),
       icon: CheckCircle2,
       color: '#15803d',
     },
     {
+      label: 'Rechazados',
+      value: String(kpis.rejected),
+      hint: `${percentOf(kpis.rejected, kpis.sent)}% de los enviados`,
+      icon: XCircle,
+      color: '#b91c1c',
+    },
+    {
       label: 'Sin respuesta',
       value: String(kpis.unanswered),
-      hint: `pendientes hace más de ${UNANSWERED_AFTER_DAYS} días`,
+      hint: `de ${kpis.pending} pendientes; llevan más de ${UNANSWERED_AFTER_DAYS} días`,
       icon: Hourglass,
       color: '#b45309',
     },
-    {
-      label: 'Tasa de aprobación',
-      value: `${kpis.approvalRate}%`,
-      hint: `${kpis.pending} pendientes en total`,
-      icon: TrendingUp,
-      color: '#4f46e5',
-    },
   ];
+  const lossReasons = lossReasonStats(inPeriod);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -298,7 +302,7 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
 
             {/* Valor aprobado vs. no aprobado */}
             <Section
-              title="Valor aprobado vs. no aprobado"
+              title="Valor aprobado, rechazado y pendiente"
               subtitle={`Importes netos, sin IVA · ${periodLabel}. Presupuestado: ${formatMoney(kpis.quoted)}`}
             >
               <ValueSplit kpis={kpis} onOpen={setDetail} />
@@ -313,26 +317,30 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
                       <th className="text-left font-medium py-2 pr-3">Empresa</th>
                       <th className="text-right font-medium py-2 px-3">Enviados</th>
                       <th className="text-right font-medium py-2 px-3">Aprobados</th>
+                      <th className="text-right font-medium py-2 px-3">Rechazados</th>
                       <th className="text-right font-medium py-2 px-3">Sin respuesta</th>
-                      <th className="text-right font-medium py-2 px-3">Tasa</th>
                       <th className="text-right font-medium py-2 px-3">Valor aprobado</th>
-                      <th className="text-right font-medium py-2 pl-3">Valor no aprobado</th>
+                      <th className="text-right font-medium py-2 px-3">Valor rechazado</th>
+                      <th className="text-right font-medium py-2 pl-3">Valor pendiente</th>
                     </tr>
                   </thead>
                   <tbody>
                     {perCompany.map(({ company: c, kpis: k }) => (
                       <tr key={c.id} className="border-b last:border-0">
                         <td className="py-2.5 pr-3">
-                          <span className="inline-flex items-center gap-2 font-medium text-slate-800">
+                          <span className="inline-flex items-center gap-2 font-medium text-slate-800 whitespace-nowrap">
                             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.primaryColor }} />
                             {c.name}
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{k.sent}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{k.approved}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                          {k.approved} <span className="text-muted-foreground">({k.approvalRate}%)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{k.rejected}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{k.unanswered}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{k.approvalRate}%</td>
                         <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.approvedAmount)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.rejectedAmount)}</td>
                         <td className="py-2.5 pl-3 text-right tabular-nums whitespace-nowrap">
                           {formatMoney(sumMoney(k.unansweredAmount, k.waitingAmount))}
                         </td>
@@ -341,6 +349,38 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
                   </tbody>
                 </table>
               </div>
+            </Section>
+
+            {/* Motivos de rechazo */}
+            <Section title="Motivos de rechazo" subtitle={`Por qué se perdieron los presupuestos rechazados · ${periodLabel}`}>
+              {lossReasons.length === 0 ? (
+                <EmptyRow text="No hay presupuestos rechazados en este período. Se marcan desde la tarjeta Pendiente." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs text-muted-foreground border-b">
+                        <th className="text-left font-medium py-2 pr-3">Motivo</th>
+                        <th className="text-right font-medium py-2 px-3">Presupuestos</th>
+                        <th className="text-right font-medium py-2 px-3">% de los rechazados</th>
+                        <th className="text-right font-medium py-2 pl-3">Valor perdido</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lossReasons.map((r) => (
+                        <tr key={r.reason ?? 'none'} className="border-b last:border-0">
+                          <td className="py-2.5 pr-3 font-medium text-slate-800">
+                            {r.reason ? LOSS_REASONS[r.reason] : 'Sin indicar'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{r.count}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{percentOf(r.count, kpis.rejected)}%</td>
+                          <td className="py-2.5 pl-3 text-right tabular-nums whitespace-nowrap">{formatMoney(r.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </Section>
 
             {/* Evolución */}
@@ -494,6 +534,7 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
 // Colores de estado (no de serie): siempre van con su etiqueta al lado.
 const VALUE_PARTS = [
   { key: 'approvedAmount', label: 'Aprobado', color: '#15803d' },
+  { key: 'rejectedAmount', label: 'Rechazado', color: '#b91c1c' },
   { key: 'unansweredAmount', label: 'Sin respuesta', color: '#b45309' },
   { key: 'waitingAmount', label: 'En espera', color: '#94a3b8' },
 ] as const;
@@ -511,12 +552,13 @@ function OpenHint({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * Cuánto de lo presupuestado se aprobó y cuánto no. Lo no aprobado se parte en
- * "sin respuesta" (ya pasó el plazo: es lo que se está perdiendo) y "en espera"
- * (todavía en plazo). Una barra por moneda: pesos y dólares no se mezclan.
+ * Cuánto de lo presupuestado se aprobó, cuánto se rechazó y cuánto sigue
+ * pendiente. Lo pendiente se parte en "sin respuesta" (ya pasó el plazo) y "en
+ * espera" (todavía en plazo). Cada tarjeta abre su lista. Una barra por moneda:
+ * pesos y dólares no se mezclan.
  */
 function ValueSplit({ kpis, onOpen }: { kpis: DashboardKpis; onOpen: (kind: DetailKind) => void }) {
-  const notApproved = sumMoney(kpis.unansweredAmount, kpis.waitingAmount);
+  const pendingAmount = sumMoney(kpis.unansweredAmount, kpis.waitingAmount);
   const currencies = (['ARS', 'USD'] as const).filter((c) => kpis.quoted[c] > 0);
   const main = currencies[0] ?? 'ARS';
 
@@ -524,45 +566,40 @@ function ValueSplit({ kpis, onOpen }: { kpis: DashboardKpis; onOpen: (kind: Deta
     return <EmptyRow text="No hay importes presupuestados en este período." />;
   }
 
+  const cards = [
+    { kind: 'approved', label: 'Aprobado', color: '#15803d', count: kpis.approved, amount: kpis.approvedAmount, hint: 'Ver los aprobados' },
+    { kind: 'rejected', label: 'Rechazado', color: '#b91c1c', count: kpis.rejected, amount: kpis.rejectedAmount, hint: 'Ver los rechazados y sus motivos' },
+    { kind: 'pending', label: 'Pendiente', color: '#b45309', count: kpis.pending, amount: pendingAmount, hint: 'Ver los pendientes y sus notas' },
+  ] as const;
+
   return (
     <div className="space-y-4">
-      <div className="grid sm:grid-cols-2 gap-3">
-        <button type="button" onClick={() => onOpen('approved')} className={VALUE_CARD_CLASS}>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#15803d' }} />
-            Aprobado · {kpis.approved} presupuesto{kpis.approved === 1 ? '' : 's'}
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-800 tabular-nums break-words">
-            {formatMoney(kpis.approvedAmount)}
-          </div>
-          <div className="text-xs text-muted-foreground">
-            {percentOf(kpis.approvedAmount[main], kpis.quoted[main])}% del valor presupuestado
-          </div>
-          <OpenHint>Ver los aprobados</OpenHint>
-        </button>
-        <button type="button" onClick={() => onOpen('notApproved')} className={VALUE_CARD_CLASS}>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
-            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#b45309' }} />
-            No aprobado · {kpis.pending} presupuesto{kpis.pending === 1 ? '' : 's'}
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-800 tabular-nums break-words">
-            {formatMoney(notApproved)}
-          </div>
-          <div className="text-xs text-muted-foreground">
-            {percentOf(notApproved[main], kpis.quoted[main])}% del valor presupuestado
-          </div>
-          <div className="mt-2 pt-2 border-t text-xs space-y-1">
-            <div className="flex justify-between gap-3">
-              <span className="text-slate-600">Sin respuesta, más de {UNANSWERED_AFTER_DAYS} días ({kpis.unanswered})</span>
-              <span className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.unansweredAmount)}</span>
+      <div className="grid md:grid-cols-3 gap-3">
+        {cards.map((card) => (
+          <button key={card.kind} type="button" onClick={() => onOpen(card.kind)} className={VALUE_CARD_CLASS}>
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: card.color }} />
+              {card.label} · {card.count} presupuesto{card.count === 1 ? '' : 's'}
             </div>
-            <div className="flex justify-between gap-3">
-              <span className="text-slate-600">En espera, todavía en plazo ({kpis.pending - kpis.unanswered})</span>
-              <span className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.waitingAmount)}</span>
+            <div className="mt-1 text-xl font-bold text-slate-800 tabular-nums break-words">{formatMoney(card.amount)}</div>
+            <div className="text-xs text-muted-foreground">
+              {percentOf(card.amount[main], kpis.quoted[main])}% del valor presupuestado
             </div>
-          </div>
-          <OpenHint>Ver los no aprobados y sus notas</OpenHint>
-        </button>
+            {card.kind === 'pending' && (
+              <div className="mt-2 pt-2 border-t text-xs space-y-1 w-full">
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-600">Sin respuesta, más de {UNANSWERED_AFTER_DAYS} días ({kpis.unanswered})</span>
+                  <span className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.unansweredAmount)}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-600">En espera, todavía en plazo ({kpis.pending - kpis.unanswered})</span>
+                  <span className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.waitingAmount)}</span>
+                </div>
+              </div>
+            )}
+            <OpenHint>{card.hint}</OpenHint>
+          </button>
+        ))}
       </div>
 
       {currencies.map((currency) => (

@@ -88,7 +88,7 @@ export const budgets = pgTable('budgets', {
   budgetType: text('budget_type').notNull(),          // 'reparacion' | 'equipo_nuevo'
 
   // ── Status ──────────────────────────────────────────────────────────────────
-  status:  text('status').notNull().default('draft'), // 'draft' | 'pending' | 'approved'
+  status:  text('status').notNull().default('draft'), // 'draft' | 'pending' | 'approved' | 'rejected'
   sentAt:  timestamp('sent_at', { withTimezone: true }),
 
   // ── Meta (flattened from BudgetMeta) ─────────────────────────────────────
@@ -180,6 +180,21 @@ export const budgetNotes = pgTable('budget_notes', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index('budget_notes_company_id_idx').on(t.companyId),
+]);
+
+// ── budget_outcomes ───────────────────────────────────────────────────────────
+// Cuándo se aprobó o rechazó un presupuesto y por qué se perdió. `status` es el
+// estado al que corresponde la fecha: si el presupuesto volvió a pendiente (o se
+// reenvió) y ya no coincide con `budgets.status`, la fila se ignora.
+
+export const budgetOutcomes = pgTable('budget_outcomes', {
+  budgetId:   uuid('budget_id').primaryKey().references(() => budgets.id, { onDelete: 'cascade' }),
+  companyId:  text('company_id').notNull(),
+  status:     text('status').notNull(),               // 'approved' | 'rejected'
+  decidedAt:  timestamp('decided_at', { withTimezone: true }).notNull().defaultNow(),
+  lossReason: text('loss_reason'),                    // clave de LOSS_REASONS, sólo si 'rejected'
+}, (t) => [
+  index('budget_outcomes_company_id_idx').on(t.companyId),
 ]);
 
 // ── work_items ────────────────────────────────────────────────────────────────

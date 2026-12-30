@@ -2,7 +2,7 @@
 // localStorage helpers in `./budgets.ts`: localStorage is the local cache, the
 // API is the source of truth shared across devices.
 
-import type { Budget, BudgetStatus, CompanyId, NewEquipmentBudget } from '@/types/budget';
+import type { Budget, BudgetStatus, CompanyId, LossReason, NewEquipmentBudget } from '@/types/budget';
 import type { BudgetSummary } from '@/lib/dashboard/stats';
 
 /** Shape returned by GET /api/budgets — Budget plus Drive file metadata. */
@@ -101,12 +101,14 @@ export async function syncSentBudgetToDb(
 export async function updateBudgetStatusInDb(
   id: string,
   status: BudgetStatus,
-  companyId: CompanyId
+  companyId: CompanyId,
+  /** Motivo del rechazo; sólo se usa con `status: 'rejected'`. */
+  lossReason?: LossReason | null
 ): Promise<void> {
   const res = await fetch(scopedPath(id, companyId), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
+    body: JSON.stringify(status === 'rejected' ? { status, lossReason: lossReason ?? null } : { status }),
   });
   if (!res.ok) throw new Error(`updateBudgetStatusInDb ${res.status}`);
 }

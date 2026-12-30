@@ -6,6 +6,7 @@ import {
   customerStats,
   dormantCustomers,
   filterByPeriod,
+  lossReasonStats,
   followUpState,
   monthlySeries,
   percentOf,
@@ -27,6 +28,8 @@ function budget(over: Partial<BudgetSummary> & { daysAgo?: number }): BudgetSumm
     companyId: 'bemec',
     budgetType: 'reparacion',
     status: 'pending',
+    decidedAt: null,
+    lossReason: null,
     number: String(seq),
     sentAt: new Date(NOW.getTime() - daysAgo * 86_400_000).toISOString(),
     customerName: 'Cliente',
@@ -196,5 +199,59 @@ describe('followUpState', () => {
     expect(followUpState(budget({ status: 'approved', daysAgo: 100 }), NOW)).toBe('approved');
     expect(followUpState(budget({ daysAgo: 16 }), NOW)).toBe('unanswered');
     expect(followUpState(budget({ daysAgo: 15 }), NOW)).toBe('waiting');
+  });
+});
+
+describe('rechazados', () => {
+  it('se cuentan aparte: ni aprobados, ni pendientes, ni sin respuesta', () => {
+    const kpis = computeKpis(
+      [
+        budget({ status: 'approved', total: 400 }),
+        budget({ status: 'rejected', daysAgo: 60, total: 300 }),
+        budget({ daysAgo: 30, total: 200 }),
+        budget({ daysAgo: 2, total: 100 }),
+      ],
+      NOW
+    );
+    expect(kpis).toMatchObject({ sent: 4, approved: 1, rejected: 1, pending: 2, unanswered: 1, approvalRate: 25 });
+    expect(kpis.rejectedAmount.ARS).toBe(300);
+    const parts = [kpis.approvedAmount, kpis.rejectedAmount, kpis.unansweredAmount, kpis.waitingAmount];
+    expect(parts.reduce((t, m) => t + m.ARS, 0)).toBe(kpis.quoted.ARS);
+    expect(followUpState(budget({ status: 'rejected', daysAgo: 60 }), NOW)).toBe('rejected');
+    expect(unansweredBudgets([budget({ status: 'rejected', daysAgo: 60 })], NOW)).toHaveLength(0);
+  });
+
+  it('agrupa por motivo, del más frecuente al menos; sin motivo va aparte', () => {
+    const stats = lossReasonStats([
+      budget({ status: 'rejected', lossReason: 'price', total: 10 }),
+      budget({ status: 'rejected', lossReason: 'price', total: 20 }),
+      budget({ status: 'rejected', lossReason: 'delivery', total: 5 }),
+      budget({ status: 'rejected', total: 7 }),
+      budget({ status: 'approved', lossReason: 'price' }), // no está rechazado: no cuenta
+    ]);
+    expect(stats.map((s) => [s.reason, s.count, s.amount.ARS])).toEqual([
+      ['price', 2, 30],
+      [null, 1, 7],
+      ['delivery', 1, 5],
+    ]);
+  });
+});
+
+describe('tiempo hasta la aprobación', () => {
+  const sentDaysAgo = (daysAgo: number, decidedDaysAgo: number | null) =>
+    budget({
+      status: 'approved',
+      daysAgo,
+      decidedAt: decidedDaysAgo === null ? null : new Date(NOW.getTime() - decidedDaysAgo * 86_400_000).toISOString(),
+    });
+
+  it('promedia sólo los aprobados con fecha registrada', () => {
+    const kpis = computeKpis([sentDaysAgo(20, 10), sentDaysAgo(30, 26), sentDaysAgo(90, null)], NOW);
+    expect(kpis.avgDaysToApprove).toBe(7); // (10 + 4) / 2
+  });
+
+  it('sin fechas registradas no inventa un promedio', () => {
+    expect(computeKpis([sentDaysAgo(90, null)], NOW).avgDaysToApprove).toBeNull();
+    expect(computeKpis([], NOW).avgDaysToApprove).toBeNull();
   });
 });

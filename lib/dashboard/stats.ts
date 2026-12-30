@@ -2,14 +2,18 @@
 // página sólo trae los resúmenes de la API y dibuja lo que devuelven estas
 // funciones.
 
-import type { CompanyId } from '@/types/budget';
+import type { CompanyId, LossReason } from '@/types/budget';
 
 /** Cabecera de un presupuesto enviado, sin el detalle (lo que devuelve /api/budgets/summary). */
 export interface BudgetSummary {
   id: string;
   companyId: CompanyId;
   budgetType: 'reparacion' | 'equipo_nuevo';
-  status: 'pending' | 'approved';
+  status: 'pending' | 'approved' | 'rejected';
+  /** ISO de cuándo se aprobó o rechazó; `null` si sigue pendiente o es anterior al registro. */
+  decidedAt: string | null;
+  /** Motivo del rechazo; `null` si no se indicó o no está rechazado. */
+  lossReason: LossReason | null;
   number: string;
   /** ISO del envío. Los presupuestos viejos sin `sent_at` usan su fecha. */
   sentAt: string;
@@ -54,6 +58,15 @@ export function daysSince(iso: string, now: Date): number {
   return Math.max(0, Math.floor((now.getTime() - t) / DAY_MS));
 }
 
+/** Días enteros entre dos fechas ISO (nunca negativo); `null` si falta alguna. */
+export function daysBetween(fromIso: string, toIso: string | null): number | null {
+  if (!toIso) return null;
+  const from = new Date(fromIso).getTime();
+  const to = new Date(toIso).getTime();
+  if (Number.isNaN(from) || Number.isNaN(to)) return null;
+  return Math.max(0, Math.round((to - from) / DAY_MS));
+}
+
 /** Inicio del período, o `null` si es "todo". */
 export function periodStart(period: DashboardPeriod, now: Date): Date | null {
   switch (period) {
@@ -84,16 +97,18 @@ export function isUnanswered(b: BudgetSummary, now: Date): boolean {
 }
 
 /** En qué situación está un presupuesto enviado. */
-export type FollowUpState = 'approved' | 'unanswered' | 'waiting';
+export type FollowUpState = 'approved' | 'rejected' | 'unanswered' | 'waiting';
 
 export function followUpState(b: BudgetSummary, now: Date): FollowUpState {
   if (b.status === 'approved') return 'approved';
+  if (b.status === 'rejected') return 'rejected';
   return isUnanswered(b, now) ? 'unanswered' : 'waiting';
 }
 
 export interface DashboardKpis {
   sent: number;
   approved: number;
+  rejected: number;
   /** Pendientes en total (incluye los que todavía están dentro del plazo). */
   pending: number;
   /** Pendientes con más de `UNANSWERED_AFTER_DAYS` días. */
@@ -102,32 +117,51 @@ export interface DashboardKpis {
   approvalRate: number;
   quoted: MoneyByCurrency;
   approvedAmount: MoneyByCurrency;
+  rejectedAmount: MoneyByCurrency;
   /**
-   * Lo no aprobado, partido en dos: lo que ya pasó el plazo sin respuesta y lo
-   * que todavía está dentro del plazo. Aprobado + sin respuesta + en espera
-   * suman exactamente lo presupuestado.
+   * Lo pendiente, partido en dos: lo que ya pasó el plazo sin respuesta y lo
+   * que todavía está dentro del plazo. Aprobado + rechazado + sin respuesta +
+   * en espera suman exactamente lo presupuestado.
    */
   unansweredAmount: MoneyByCurrency;
   waitingAmount: MoneyByCurrency;
+  /**
+   * Días promedio entre el envío y la aprobación, sobre los aprobados que
+   * tienen fecha registrada; `null` si ninguno la tiene.
+   */
+  avgDaysToApprove: number | null;
 }
 
 export function computeKpis(list: BudgetSummary[], now: Date): DashboardKpis {
   const kpis: DashboardKpis = {
     sent: list.length,
     approved: 0,
+    rejected: 0,
     pending: 0,
     unanswered: 0,
     approvalRate: 0,
     quoted: emptyMoney(),
     approvedAmount: emptyMoney(),
+    rejectedAmount: emptyMoney(),
     unansweredAmount: emptyMoney(),
     waitingAmount: emptyMoney(),
+    avgDaysToApprove: null,
   };
+  let approvalDays = 0;
+  let approvalsDated = 0;
   for (const b of list) {
     addMoney(kpis.quoted, b);
     if (b.status === 'approved') {
       kpis.approved += 1;
       addMoney(kpis.approvedAmount, b);
+      const days = daysBetween(b.sentAt, b.decidedAt);
+      if (days !== null) {
+        approvalDays += days;
+        approvalsDated += 1;
+      }
+    } else if (b.status === 'rejected') {
+      kpis.rejected += 1;
+      addMoney(kpis.rejectedAmount, b);
     } else {
       kpis.pending += 1;
       if (isUnanswered(b, now)) {
@@ -139,6 +173,7 @@ export function computeKpis(list: BudgetSummary[], now: Date): DashboardKpis {
     }
   }
   kpis.approvalRate = kpis.sent > 0 ? Math.round((kpis.approved / kpis.sent) * 100) : 0;
+  kpis.avgDaysToApprove = approvalsDated > 0 ? Math.round(approvalDays / approvalsDated) : null;
   return kpis;
 }
 
@@ -283,4 +318,27 @@ export function sumMoney(a: MoneyByCurrency, b: MoneyByCurrency): MoneyByCurrenc
 /** Porcentaje entero de `part` sobre `total`; 0 si no hay total. */
 export function percentOf(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 100) : 0;
+}
+
+export interface LossReasonStat {
+  /** `null` = rechazado sin indicar el motivo. */
+  reason: LossReason | null;
+  count: number;
+  amount: MoneyByCurrency;
+}
+
+/** Rechazados agrupados por motivo, del más frecuente al menos. */
+export function lossReasonStats(list: BudgetSummary[]): LossReasonStat[] {
+  const byReason = new Map<LossReason | null, LossReasonStat>();
+  for (const b of list) {
+    if (b.status !== 'rejected') continue;
+    let stat = byReason.get(b.lossReason);
+    if (!stat) {
+      stat = { reason: b.lossReason, count: 0, amount: emptyMoney() };
+      byReason.set(b.lossReason, stat);
+    }
+    stat.count += 1;
+    addMoney(stat.amount, b);
+  }
+  return [...byReason.values()].sort((a, b) => b.count - a.count || b.amount.ARS - a.amount.ARS);
 }

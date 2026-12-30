@@ -230,13 +230,31 @@ export interface Budget {
   subtotalGeneral: number;
   totalTax: number;
   totalFinal: number;
-  status?: BudgetStatus; // Estado del presupuesto enviado: pendiente o aprobado.
+  status?: BudgetStatus; // Estado del presupuesto enviado: pendiente, aprobado o rechazado.
   sentAt?: string;       // ISO timestamp del último envío exitoso.
   createdAt: string;
   updatedAt: string;
 }
 
-export type BudgetStatus = 'pending' | 'approved';
+export type BudgetStatus = 'pending' | 'approved' | 'rejected';
+
+/**
+ * Por qué se perdió un presupuesto rechazado. La clave es lo que se guarda; el
+ * texto se puede cambiar sin tocar los datos. El detalle va en la nota.
+ */
+export const LOSS_REASONS = {
+  price: 'Precio',
+  delivery: 'Plazo de entrega',
+  competitor: 'Lo hizo otro proveedor',
+  not_done: 'El cliente no hizo el trabajo',
+  other: 'Otro motivo',
+} as const;
+
+export type LossReason = keyof typeof LOSS_REASONS;
+
+export function isLossReason(value: unknown): value is LossReason {
+  return typeof value === 'string' && Object.hasOwn(LOSS_REASONS, value);
+}
 
 // Pricing types
 export interface LaborPricing {

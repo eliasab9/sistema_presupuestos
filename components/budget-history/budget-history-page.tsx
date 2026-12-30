@@ -20,6 +20,7 @@ import {
   FileText,
   ExternalLink,
   Pencil,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -36,7 +37,7 @@ import {
 import type { Budget, BudgetStatus, Company } from '@/types/budget';
 import { COMPANIES } from '@/types/budget';
 
-type StatusFilter = 'all' | 'pending' | 'approved';
+type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
 type SortOrder = 'newest' | 'oldest';
 
 interface BudgetHistoryPageProps {
@@ -135,17 +136,32 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
   const total = allBudgets.length;
   const pending = allBudgets.filter((b) => b.status === 'pending').length;
   const approved = allBudgets.filter((b) => b.status === 'approved').length;
+  const rejected = allBudgets.filter((b) => b.status === 'rejected').length;
   const approvalRate = total > 0 ? Math.round((approved / total) * 100) : 0;
   const totalValue = filtered.reduce((sum, b) => sum + (b.totalFinal ?? 0), 0);
 
+  // Aprobado o rechazado → vuelve a pendiente; pendiente → aprobado. El rechazo
+  // tiene su propio botón (`handleReject`).
   const handleToggleStatus = (b: SentBudget) => {
-    const next: BudgetStatus = b.status === 'approved' ? 'pending' : 'approved';
+    const next: BudgetStatus = b.status === 'pending' ? 'approved' : 'pending';
     setBudgetStatus(b.id, next);
     updateBudgetStatusInDb(b.id, next, company.id).catch((e) =>
       console.error('Failed to update status in DB:', e)
     );
     refresh();
     toast.success(next === 'approved' ? 'Marcado como aprobado ✓' : 'Vuelto a pendiente');
+  };
+
+  // Acá se rechaza sin motivo; el motivo se carga desde el dashboard.
+  const handleReject = (b: SentBudget) => {
+    setBudgetStatus(b.id, 'rejected');
+    updateBudgetStatusInDb(b.id, 'rejected', company.id).catch((e) =>
+      console.error('Failed to update status in DB:', e)
+    );
+    refresh();
+    toast.success('Marcado como rechazado', {
+      description: 'El motivo se puede indicar desde el Dashboard.',
+    });
   };
 
   const handleDelete = (b: SentBudget) => {
@@ -178,6 +194,7 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
     { value: 'all', label: 'Todos', count: total },
     { value: 'pending', label: 'Pendientes', count: pending },
     { value: 'approved', label: 'Aprobados', count: approved },
+    { value: 'rejected', label: 'Rechazados', count: rejected },
   ];
 
   return (
@@ -316,6 +333,8 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
                   ? 'No hay presupuestos pendientes'
                   : statusFilter === 'approved'
                   ? 'No hay presupuestos aprobados'
+                  : statusFilter === 'rejected'
+                  ? 'No hay presupuestos rechazados'
                   : clientSearch
                   ? 'Sin resultados para esa búsqueda'
                   : 'Todavía no enviaste ningún presupuesto'}
@@ -331,6 +350,7 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
           <div className="space-y-2">
             {filtered.map((b) => {
               const isApproved = b.status === 'approved';
+              const isRejected = b.status === 'rejected';
               const co = COMPANIES[b.companyId];
               const hasFile = !!b.driveWebViewLink;
               return (
@@ -360,7 +380,7 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
                     {/* Status accent */}
                     <div
                       className="w-1.5 self-stretch rounded-full shrink-0"
-                      style={{ backgroundColor: isApproved ? '#22c55e' : '#f59e0b' }}
+                      style={{ backgroundColor: isApproved ? '#22c55e' : isRejected ? '#ef4444' : '#f59e0b' }}
                     />
 
                     {/* Main info */}
@@ -378,15 +398,19 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
                           className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                             isApproved
                               ? 'bg-green-50 text-green-700'
+                              : isRejected
+                              ? 'bg-red-50 text-red-700'
                               : 'bg-amber-50 text-amber-700'
                           }`}
                         >
                           {isApproved ? (
                             <CheckCircle2 className="h-3 w-3" />
+                          ) : isRejected ? (
+                            <XCircle className="h-3 w-3" />
                           ) : (
                             <Clock className="h-3 w-3" />
                           )}
-                          {isApproved ? 'Aprobado' : 'Pendiente'}
+                          {isApproved ? 'Aprobado' : isRejected ? 'Rechazado' : 'Pendiente'}
                         </span>
                         {hasFile && (
                           <span
@@ -447,18 +471,29 @@ export function BudgetHistoryPage({ company, onBack, onEditBudget }: BudgetHisto
                         variant="ghost"
                         size="sm"
                         className={`h-8 px-2.5 text-xs rounded-xl ${
-                          isApproved
+                          isApproved || isRejected
                             ? 'text-amber-600 hover:bg-amber-50 hover:text-amber-700'
                             : 'text-green-600 hover:bg-green-50 hover:text-green-700'
                         }`}
                         onClick={() => handleToggleStatus(b)}
                       >
-                        {isApproved ? (
+                        {isApproved || isRejected ? (
                           <><RotateCcw className="h-3.5 w-3.5 mr-1" />Pendiente</>
                         ) : (
                           <><CheckCircle2 className="h-3.5 w-3.5 mr-1" />Aprobar</>
                         )}
                       </Button>
+                      {!isApproved && !isRejected && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2.5 text-xs rounded-xl text-red-600 hover:bg-red-50 hover:text-red-700"
+                          onClick={() => handleReject(b)}
+                        >
+                          <XCircle className="h-3.5 w-3.5 mr-1" />
+                          Rechazar
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="icon"

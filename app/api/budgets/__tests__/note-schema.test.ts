@@ -14,3 +14,21 @@ describe('budgetNotePutSchema', () => {
     expect(budgetNotePutSchema.safeParse({ note: 'x'.repeat(BUDGET_NOTE_MAX_LENGTH) }).success).toBe(true);
   });
 });
+
+describe('budgetPatchSchema: rechazo', () => {
+  it('acepta el estado rechazado con o sin motivo', async () => {
+    const { budgetPatchSchema } = await import('../schema');
+    expect(budgetPatchSchema.parse({ status: 'rejected', lossReason: 'price' })).toEqual({
+      status: 'rejected',
+      lossReason: 'price',
+    });
+    expect(budgetPatchSchema.safeParse({ status: 'rejected' }).success).toBe(true);
+    expect(budgetPatchSchema.safeParse({ status: 'rejected', lossReason: null }).success).toBe(true);
+  });
+
+  it('rechaza un motivo que no existe', async () => {
+    const { budgetPatchSchema } = await import('../schema');
+    expect(budgetPatchSchema.safeParse({ status: 'rejected', lossReason: 'porque sí' }).success).toBe(false);
+    expect(budgetPatchSchema.safeParse({ status: 'perdido' }).success).toBe(false);
+  });
+});

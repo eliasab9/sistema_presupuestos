@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { budgets, budgetNotes } from '@/lib/db/schema';
+import { budgets, budgetNotes, budgetOutcomes } from '@/lib/db/schema';
 import { and, eq, ne, desc } from 'drizzle-orm';
 import { companyIdFromQuery, companyIdRequired } from '@/lib/api/company-scope';
 import { repairBudgetTotal } from '@/lib/pricing/repair-total';
 import type { BudgetSummary } from '@/lib/dashboard/stats';
+import { isLossReason } from '@/types/budget';
 
 /**
  * GET /api/budgets/summary?companyId=bemec|bamore
@@ -57,6 +58,24 @@ export async function GET(request: Request) {
     console.error('No se pudieron leer las notas de presupuestos (¿falta la migración 0006?):', e);
   }
 
+  // Igual de tolerante con el resultado (migración 0007): sin la tabla no hay
+  // fecha de aprobación ni motivo de rechazo, pero el dashboard carga.
+  const outcomes = new Map<string, { status: string; decidedAt: Date; lossReason: string | null }>();
+  try {
+    const outcomeRows = await db
+      .select({
+        budgetId: budgetOutcomes.budgetId,
+        status: budgetOutcomes.status,
+        decidedAt: budgetOutcomes.decidedAt,
+        lossReason: budgetOutcomes.lossReason,
+      })
+      .from(budgetOutcomes)
+      .where(eq(budgetOutcomes.companyId, companyId));
+    for (const o of outcomeRows) outcomes.set(o.budgetId, o);
+  } catch (e) {
+    console.error('No se pudieron leer los resultados de presupuestos (¿falta la migración 0007?):', e);
+  }
+
   const result: BudgetSummary[] = rows.map((r) => {
     const customer = (r.customerSnapshot ?? {}) as { name?: unknown };
     const totalFinal = Number(r.totalFinal ?? 0);
@@ -78,11 +97,20 @@ export async function GET(request: Request) {
       currency = inUSD ? 'USD' : 'ARS';
       total = inUSD ? totalARS / exchangeRate : totalARS;
     }
+    const status: BudgetSummary['status'] =
+      r.status === 'approved' ? 'approved' : r.status === 'rejected' ? 'rejected' : 'pending';
+    // El resultado sólo vale si es del estado actual: si el presupuesto volvió a
+    // pendiente por otro camino (un reenvío), la fila vieja no cuenta.
+    const outcome = outcomes.get(r.id);
+    const current = outcome && outcome.status === status ? outcome : null;
+
     return {
       id: r.id,
       companyId,
       budgetType: isNewEquipment ? 'equipo_nuevo' : 'reparacion',
-      status: r.status === 'approved' ? 'approved' : 'pending',
+      status,
+      decidedAt: current ? current.decidedAt.toISOString() : null,
+      lossReason: status === 'rejected' && isLossReason(current?.lossReason) ? current.lossReason : null,
       number: r.number,
       sentAt: (r.sentAt ?? parseDate(r.date) ?? r.createdAt).toISOString(),
       customerName: typeof customer.name === 'string' ? customer.name : '',

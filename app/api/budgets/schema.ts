@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { companyIdSchema } from '@/lib/api/validation';
+import { LOSS_REASONS, type LossReason } from '@/types/budget';
 
 /**
  * Cuerpos de `POST /api/budgets` y `PATCH /api/budgets/:id`. Están juntos acá
@@ -7,7 +8,9 @@ import { companyIdSchema } from '@/lib/api/validation';
  */
 
 /** 'draft' no lo manda el cliente, pero es el default de la columna. */
-const budgetStatusSchema = z.enum(['draft', 'pending', 'approved']);
+const budgetStatusSchema = z.enum(['draft', 'pending', 'approved', 'rejected']);
+
+const lossReasonSchema = z.enum(Object.keys(LOSS_REASONS) as [LossReason, ...LossReason[]]);
 
 /**
  * Cualquier cosa que `Date` sepa interpretar. Sin esto, un `sentAt` basura
@@ -53,6 +56,8 @@ export type BudgetPostBody = z.infer<typeof budgetPostSchema>;
  */
 export const budgetPatchSchema = z.object({
   status: budgetStatusSchema.optional(),
+  /** Sólo tiene sentido junto con `status: 'rejected'`; no es una columna de budgets. */
+  lossReason: lossReasonSchema.nullish(),
   sentAt: isoDateString.nullish(),
   driveFileId: z.string().nullish(),
   driveWebViewLink: z.string().nullish(),

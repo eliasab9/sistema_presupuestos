@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { budgets } from '@/lib/db/schema';
+import { budgets, budgetOutcomes } from '@/lib/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { companyIdFromQuery, companyIdRequired } from '@/lib/api/company-scope';
 import { parseJsonBody } from '@/lib/api/validation';
 import { budgetPatchSchema } from '../schema';
+import type { CompanyId } from '@/types/budget';
 
 /**
  * Las tres operaciones filtran por `id` **y** por empresa: un presupuesto de la
@@ -37,7 +38,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const { id } = await params;
   // Las claves que no vinieron quedan `undefined` y Drizzle las saltea del SET,
   // así que el campo se queda como estaba.
-  const { sentAt, ...rest } = parsed.data;
+  // `lossReason` no es una columna de budgets: va a budget_outcomes.
+  const { sentAt, lossReason, ...rest } = parsed.data;
 
   const [row] = await db
     .update(budgets)
@@ -50,7 +52,58 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     .returning();
 
   if (!row) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  if (rest.status !== undefined) {
+    await recordOutcome(id, companyId, rest.status, lossReason ?? null);
+  }
   return NextResponse.json(row);
+}
+
+/**
+ * Deja asentado cuándo se aprobó o rechazó el presupuesto (y el motivo del
+ * rechazo). Volver a pendiente borra el registro.
+ *
+ * Es tolerante: el estado ya quedó guardado en `budgets`, así que si la tabla
+ * todavía no existe (migración 0007 sin aplicar) sólo se pierden la fecha y el
+ * motivo, no el cambio de estado.
+ */
+async function recordOutcome(
+  id: string,
+  companyId: CompanyId,
+  status: string,
+  lossReason: string | null
+): Promise<void> {
+  try {
+    if (status !== 'approved' && status !== 'rejected') {
+      await db
+        .delete(budgetOutcomes)
+        .where(and(eq(budgetOutcomes.budgetId, id), eq(budgetOutcomes.companyId, companyId)));
+      return;
+    }
+
+    const reason = status === 'rejected' ? lossReason : null;
+    const [existing] = await db
+      .select({ status: budgetOutcomes.status })
+      .from(budgetOutcomes)
+      .where(eq(budgetOutcomes.budgetId, id));
+
+    if (existing?.status === status) {
+      // Mismo estado (p. ej. se corrigió el motivo): la fecha original se conserva.
+      await db.update(budgetOutcomes).set({ lossReason: reason }).where(eq(budgetOutcomes.budgetId, id));
+      return;
+    }
+
+    const decidedAt = new Date();
+    await db
+      .insert(budgetOutcomes)
+      .values({ budgetId: id, companyId, status, decidedAt, lossReason: reason })
+      .onConflictDoUpdate({
+        target: budgetOutcomes.budgetId,
+        set: { companyId, status, decidedAt, lossReason: reason },
+      });
+  } catch (e) {
+    console.error('No se pudo registrar el resultado del presupuesto (¿falta la migración 0007?):', e);
+  }
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
