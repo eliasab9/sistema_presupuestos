@@ -3,6 +3,7 @@
 // funciones.
 
 import type { CompanyId, LossReason } from '@/types/budget';
+import type { EquipmentInfo } from './equipment-info';
 
 /** Cabecera de un presupuesto enviado, sin el detalle (lo que devuelve /api/budgets/summary). */
 export interface BudgetSummary {
@@ -24,6 +25,10 @@ export interface BudgetSummary {
   driveWebViewLink: string | null;
   /** Nota de seguimiento; '' si no tiene. */
   note: string;
+  /** Vendedor que lo emitió; '' si no quedó registrado. */
+  seller: string;
+  /** Equipos del presupuesto (uno por sección o ítem). */
+  equipment: EquipmentInfo[];
 }
 
 export type DashboardPeriod = 'month' | 'quarter' | 'year' | 'all';
@@ -228,6 +233,8 @@ export interface CustomerStat {
   quoted: MoneyByCurrency;
   lastSentAt: string;
   daysSinceLast: number;
+  /** Empresas en las que tiene presupuestos (dos si se miran ambas). */
+  companyIds: CompanyId[];
 }
 
 /**
@@ -260,10 +267,12 @@ export function customerStats(list: BudgetSummary[], now: Date): CustomerStat[] 
         quoted: emptyMoney(),
         lastSentAt: b.sentAt,
         daysSinceLast: 0,
+        companyIds: [],
       };
       byKey.set(key, stat);
     }
     stat.count += 1;
+    if (!stat.companyIds.includes(b.companyId)) stat.companyIds.push(b.companyId);
     if (b.status === 'approved') stat.approved += 1;
     addMoney(stat.quoted, b);
     if (b.sentAt > stat.lastSentAt) {
@@ -297,9 +306,15 @@ export function bottomCustomers(stats: CustomerStat[], limit = 10): CustomerStat
  * Clientes que pedían seguido y dejaron de pedir. Se calcula sobre TODO el
  * historial, no sobre el período elegido: justamente no tienen nada reciente.
  */
-export function dormantCustomers(stats: CustomerStat[], limit = 10): CustomerStat[] {
+export function dormantCustomers(
+  stats: CustomerStat[],
+  limit = 10,
+  /** Claves a dejar afuera (clientes contactados hace poco). */
+  exclude?: ReadonlySet<string>
+): CustomerStat[] {
   return stats
     .filter((s) => s.count >= DORMANT_MIN_BUDGETS && s.daysSinceLast > DORMANT_AFTER_DAYS)
+    .filter((s) => !exclude?.has(s.key))
     .sort((a, b) => b.count - a.count || a.lastSentAt.localeCompare(b.lastSentAt))
     .slice(0, limit);
 }
@@ -341,4 +356,114 @@ export function lossReasonStats(list: BudgetSummary[]): LossReasonStat[] {
     addMoney(stat.amount, b);
   }
   return [...byReason.values()].sort((a, b) => b.count - a.count || b.amount.ARS - a.amount.ARS);
+}
+
+// ── Clientes contactados ─────────────────────────────────────────────────────
+
+/** Marca de "ya lo contacté" (tabla customer_contacts). */
+export interface CustomerContact {
+  customerKey: string;
+  contactedAt: string;
+}
+
+/** Durante estos días un cliente contactado no vuelve a pedirse que se lo contacte. */
+export const CONTACT_SNOOZE_DAYS = 30;
+
+export function isRecentContact(contactedAt: string | null | undefined, now: Date): boolean {
+  if (!contactedAt) return false;
+  const t = new Date(contactedAt).getTime();
+  return !Number.isNaN(t) && now.getTime() - t < CONTACT_SNOOZE_DAYS * DAY_MS;
+}
+
+/** Claves de los clientes contactados hace poco. */
+export function recentlyContactedKeys(contacts: CustomerContact[], now: Date): Set<string> {
+  return new Set(contacts.filter((c) => isRecentContact(c.contactedAt, now)).map((c) => c.customerKey));
+}
+
+// ── Desgloses ────────────────────────────────────────────────────────────────
+
+export type BreakdownDimension = 'seller' | 'budgetType' | 'equipment' | 'power';
+
+export interface BreakdownRow {
+  key: string;
+  label: string;
+  kpis: DashboardKpis;
+}
+
+/** Bandas de potencia (HP) de los equipos a reparar, en orden. */
+export const POWER_BANDS = [
+  { key: 'p1', label: 'Hasta 5 HP', max: 5 },
+  { key: 'p2', label: 'Más de 5 a 20 HP', max: 20 },
+  { key: 'p3', label: 'Más de 20 a 75 HP', max: 75 },
+  { key: 'p4', label: 'Más de 75 HP', max: Infinity },
+] as const;
+const NO_POWER = { key: 'p9', label: 'Sin potencia cargada' } as const;
+
+export function powerBand(power: number | null): { key: string; label: string } {
+  if (power === null || !(power > 0)) return NO_POWER;
+  return POWER_BANDS.find((band) => power <= band.max) ?? NO_POWER;
+}
+
+/**
+ * En qué grupos entra un presupuesto. Por vendedor y por tipo es uno solo; por
+ * equipo o potencia entra una vez en cada grupo distinto que tenga (un
+ * presupuesto con dos motores cuenta una vez en "Motor eléctrico").
+ */
+function breakdownGroups(b: BudgetSummary, dimension: BreakdownDimension): { key: string; label: string }[] {
+  switch (dimension) {
+    case 'seller':
+      return [b.seller ? { key: customerKey(b.seller), label: b.seller } : { key: '', label: 'Sin vendedor' }];
+    case 'budgetType':
+      return [
+        b.budgetType === 'equipo_nuevo'
+          ? { key: 'equipo_nuevo', label: 'Equipo nuevo' }
+          : { key: 'reparacion', label: 'Reparación' },
+      ];
+    case 'equipment': {
+      const seen = new Map<string, string>();
+      for (const e of b.equipment) {
+        const key = customerKey(e.label);
+        if (!seen.has(key)) seen.set(key, e.label);
+      }
+      return [...seen].map(([key, label]) => ({ key, label }));
+    }
+    case 'power': {
+      // La potencia sólo se carga en reparación.
+      if (b.budgetType === 'equipo_nuevo') return [];
+      const seen = new Map<string, string>();
+      for (const e of b.equipment) {
+        const band = powerBand(e.power);
+        seen.set(band.key, band.label);
+      }
+      return [...seen].map(([key, label]) => ({ key, label }));
+    }
+  }
+}
+
+/**
+ * Si los importes de un desglose se pueden sumar. Por equipo o potencia no: un
+ * presupuesto con varios equipos entra en varios grupos y su importe no está
+ * repartido entre ellos.
+ */
+export function breakdownHasAmounts(dimension: BreakdownDimension): boolean {
+  return dimension === 'seller' || dimension === 'budgetType';
+}
+
+export function breakdown(list: BudgetSummary[], now: Date, dimension: BreakdownDimension): BreakdownRow[] {
+  const groups = new Map<string, { label: string; budgets: BudgetSummary[] }>();
+  for (const b of list) {
+    for (const g of breakdownGroups(b, dimension)) {
+      let group = groups.get(g.key);
+      if (!group) {
+        group = { label: g.label, budgets: [] };
+        groups.set(g.key, group);
+      }
+      group.budgets.push(b);
+    }
+  }
+  const rows = [...groups].map(([key, g]) => ({ key, label: g.label, kpis: computeKpis(g.budgets, now) }));
+  // Potencia: en el orden de las bandas. El resto: del más presupuestado al menos.
+  return dimension === 'power'
+    ? rows.sort((a, b) => a.key.localeCompare(b.key))
+    : rows.sort((a, b) => b.kpis.sent - a.kpis.sent || a.label.localeCompare(b.label));
 }

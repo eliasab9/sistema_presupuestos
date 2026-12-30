@@ -24,6 +24,8 @@ function budget(over: Partial<BudgetSummary> & { daysAgo?: number }): BudgetSumm
     total: 100,
     driveWebViewLink: null,
     note: '',
+    seller: '',
+    equipment: [],
     ...rest,
   };
 }
@@ -122,5 +124,18 @@ describe('weeklyReportRecipients', () => {
 
   it('acepta varios destinatarios separados por coma', () => {
     expect(weeklyReportRecipients('a@x.test, b@x.test', 'caja@empresa.test')).toEqual(['a@x.test', 'b@x.test']);
+  });
+});
+
+describe('clientes contactados en el resumen', () => {
+  it('no vuelve a listar a los contactados hace poco', () => {
+    const list = [
+      budget({ customerName: 'Dormido', daysAgo: 200 }),
+      budget({ customerName: 'Dormido', daysAgo: 150 }),
+      budget({ customerName: 'Otro', daysAgo: 220 }),
+      budget({ customerName: 'Otro', daysAgo: 170 }),
+    ];
+    expect(buildWeeklyReportData(list, NOW).dormant).toHaveLength(2);
+    expect(buildWeeklyReportData(list, NOW, new Set(['dormido'])).dormant.map((c) => c.name)).toEqual(['Otro']);
   });
 });

@@ -3,6 +3,7 @@ import { budgets, budgetNotes, budgetOutcomes } from '@/lib/db/schema';
 import { and, eq, ne, desc } from 'drizzle-orm';
 import { repairBudgetTotal } from '@/lib/pricing/repair-total';
 import type { BudgetSummary } from '@/lib/dashboard/stats';
+import { extractEquipment } from '@/lib/dashboard/equipment-info';
 import { isLossReason, type CompanyId } from '@/types/budget';
 
 /**
@@ -26,6 +27,8 @@ export async function loadBudgetSummaries(companyId: CompanyId): Promise<BudgetS
       currency: budgets.currency,
       exchangeRate: budgets.exchangeRate,
       allSections: budgets.allSections,
+      items: budgets.items,
+      responsable: budgets.responsable,
       customerSnapshot: budgets.customerSnapshot,
       subtotalItems: budgets.subtotalItems,
       totalFinal: budgets.totalFinal,
@@ -107,6 +110,8 @@ export async function loadBudgetSummaries(companyId: CompanyId): Promise<BudgetS
       currency,
       total,
       driveWebViewLink: r.driveWebViewLink,
+      seller: (r.responsable ?? '').trim(),
+      equipment: extractEquipment(r.budgetType, r.allSections, r.items),
       note: notes.get(r.id) ?? '',
     };
   });

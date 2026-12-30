@@ -3,7 +3,7 @@
 // API is the source of truth shared across devices.
 
 import type { Budget, BudgetStatus, CompanyId, LossReason, NewEquipmentBudget } from '@/types/budget';
-import type { BudgetSummary } from '@/lib/dashboard/stats';
+import type { BudgetSummary, CustomerContact } from '@/lib/dashboard/stats';
 
 /** Shape returned by GET /api/budgets — Budget plus Drive file metadata. */
 export type SentBudgetDTO = Budget & {
@@ -163,4 +163,38 @@ export async function sendWeeklyReportNow(companyId: CompanyId): Promise<string[
     throw new Error(body?.error || body?.message || `No se pudo enviar el resumen (${res.status}).`);
   }
   return body.to ?? [];
+}
+
+/**
+ * Marcas de "cliente contactado" de una empresa. Si falla devuelve una lista
+ * vacía: el dashboard no depende de esto para cargar.
+ */
+export async function fetchCustomerContacts(companyId: CompanyId): Promise<CustomerContact[]> {
+  try {
+    const res = await fetch(`/api/dashboard/contacts?companyId=${encodeURIComponent(companyId)}`, {
+      cache: 'no-store',
+      redirect: 'manual',
+    });
+    return res.ok ? await res.json() : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Marca o desmarca a un cliente como contactado. Devuelve la fecha (o `null`). */
+export async function setCustomerContacted(
+  companyId: CompanyId,
+  customerName: string,
+  contacted: boolean
+): Promise<string | null> {
+  const res = await fetch(`/api/dashboard/contacts?companyId=${encodeURIComponent(companyId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    redirect: 'manual',
+    body: JSON.stringify({ customerName, contacted }),
+  });
+  if (res.type === 'opaqueredirect') throw new Error('Sesión vencida. Volvé a iniciar sesión.');
+  const body = (await res.json().catch(() => null)) as { contactedAt?: string | null; message?: string } | null;
+  if (!res.ok) throw new Error(body?.message || `No se pudo guardar (${res.status}).`);
+  return body?.contactedAt ?? null;
 }

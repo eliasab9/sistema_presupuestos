@@ -8,6 +8,7 @@ import {
   timestamp,
   jsonb,
   index,
+  primaryKey,
 } from 'drizzle-orm/pg-core';
 
 // ── sellers ───────────────────────────────────────────────────────────────────
@@ -195,6 +196,18 @@ export const budgetOutcomes = pgTable('budget_outcomes', {
   lossReason: text('loss_reason'),                    // clave de LOSS_REASONS, sólo si 'rejected'
 }, (t) => [
   index('budget_outcomes_company_id_idx').on(t.companyId),
+]);
+
+// ── customer_contacts ─────────────────────────────────────────────────────────
+// Marca "ya lo contacté" de un cliente (dashboard). `customerKey` es el nombre
+// normalizado, la misma clave con la que el dashboard agrupa los presupuestos.
+
+export const customerContacts = pgTable('customer_contacts', {
+  companyId:   text('company_id').notNull(),
+  customerKey: text('customer_key').notNull(),
+  contactedAt: timestamp('contacted_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.companyId, t.customerKey] }),
 ]);
 
 // ── work_items ────────────────────────────────────────────────────────────────

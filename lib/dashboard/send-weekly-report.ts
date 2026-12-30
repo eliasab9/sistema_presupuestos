@@ -3,6 +3,8 @@ import { createLogger } from '@/lib/logger';
 import { createCompanyTransport, getCompanyMailConfig } from '@/lib/delivery/mail-config';
 import { COMPANIES, type CompanyId } from '@/types/budget';
 import { loadBudgetSummaries } from './load-summaries';
+import { loadCustomerContacts } from './load-contacts';
+import { recentlyContactedKeys } from './stats';
 import { weeklyReportRecipients } from './send-weekly-report-recipients';
 import { buildWeeklyReportData, buildWeeklyReportEmail } from './weekly-report';
 
@@ -35,10 +37,13 @@ export async function sendWeeklyReport(companyId: CompanyId, now = new Date()): 
       return { companyId, ok: false, error: `Falta configurar el correo de ${COMPANIES[companyId].name}.` };
     }
 
-    const summaries = await loadBudgetSummaries(companyId);
+    const [summaries, contacts] = await Promise.all([
+      loadBudgetSummaries(companyId),
+      loadCustomerContacts(companyId),
+    ]);
     const email = buildWeeklyReportEmail(
       COMPANIES[companyId].name,
-      buildWeeklyReportData(summaries, now),
+      buildWeeklyReportData(summaries, now, recentlyContactedKeys(contacts, now)),
       now,
       appUrl()
     );

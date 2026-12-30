@@ -24,9 +24,17 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart';
 import { toast } from 'sonner';
-import { fetchBudgetSummaries, sendWeeklyReportNow } from '@/lib/storage/budgets-api';
+import {
+  fetchBudgetSummaries,
+  fetchCustomerContacts,
+  sendWeeklyReportNow,
+  setCustomerContacted,
+} from '@/lib/storage/budgets-api';
 import {
   bottomCustomers,
+  breakdown,
+  breakdownHasAmounts,
+  isRecentContact,
   computeKpis,
   customerStats,
   daysSince,
@@ -41,6 +49,8 @@ import {
   DORMANT_AFTER_DAYS,
   DORMANT_MIN_BUDGETS,
   UNANSWERED_AFTER_DAYS,
+  CONTACT_SNOOZE_DAYS,
+  type BreakdownDimension,
   type BudgetSummary,
   type CustomerStat,
   type DashboardKpis,
@@ -70,6 +80,13 @@ const PERIODS: { value: DashboardPeriod; label: string }[] = [
   { value: 'all', label: 'Todo' },
 ];
 
+const BREAKDOWNS: { value: BreakdownDimension; label: string; column: string }[] = [
+  { value: 'seller', label: 'Por vendedor', column: 'Vendedor' },
+  { value: 'budgetType', label: 'Por tipo de presupuesto', column: 'Tipo' },
+  { value: 'equipment', label: 'Por tipo de equipo', column: 'Equipo' },
+  { value: 'power', label: 'Por potencia', column: 'Potencia' },
+];
+
 const CUSTOMER_TABS: { value: CustomerTab; label: string }[] = [
   { value: 'top', label: 'Más presupuestados' },
   { value: 'bottom', label: 'Menos presupuestados' },
@@ -97,13 +114,27 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [sendingReport, setSendingReport] = useState(false);
+  const [dimension, setDimension] = useState<BreakdownDimension>('seller');
+  /** Fecha de la marca "contactado" por empresa y clave de cliente. */
+  const [contacts, setContacts] = useState<Record<CompanyId, Record<string, string>>>(
+    () => Object.fromEntries(COMPANY_IDS.map((id) => [id, {}])) as Record<CompanyId, Record<string, string>>
+  );
+  const [savingContact, setSavingContact] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(false);
     try {
       // Un pedido por empresa: la API nunca devuelve las dos mezcladas.
-      const lists = await Promise.all(COMPANY_IDS.map((id) => fetchBudgetSummaries(id)));
+      const [lists, contactLists] = await Promise.all([
+        Promise.all(COMPANY_IDS.map((id) => fetchBudgetSummaries(id))),
+        Promise.all(COMPANY_IDS.map((id) => fetchCustomerContacts(id))),
+      ]);
+      const nextContacts = {} as Record<CompanyId, Record<string, string>>;
+      COMPANY_IDS.forEach((id, i) => {
+        nextContacts[id] = Object.fromEntries(contactLists[i].map((c) => [c.customerKey, c.contactedAt]));
+      });
+      setContacts(nextContacts);
       const next = {} as Record<CompanyId, BudgetSummary[]>;
       COMPANY_IDS.forEach((id, i) => {
         next[id] = lists[i];
@@ -138,6 +169,42 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
       });
     } finally {
       setSendingReport(false);
+    }
+  };
+
+  /** Última marca de "contactado" del cliente en las empresas donde tiene presupuestos. */
+  const contactedAtOf = (c: CustomerStat): string | null => {
+    let latest: string | null = null;
+    for (const id of c.companyIds) {
+      const at = contacts[id][c.key];
+      if (at && (!latest || at > latest)) latest = at;
+    }
+    return latest;
+  };
+
+  // Marca (o desmarca) al cliente en cada empresa donde tiene presupuestos.
+  const handleToggleContacted = async (c: CustomerStat, contacted: boolean) => {
+    setSavingContact(c.key);
+    try {
+      for (const id of c.companyIds) {
+        const at = await setCustomerContacted(id, c.name, contacted);
+        setContacts((prev) => {
+          const company = { ...prev[id] };
+          if (at) company[c.key] = at;
+          else delete company[c.key];
+          return { ...prev, [id]: company };
+        });
+      }
+      toast.success(
+        contacted ? `${c.name} marcado como contactado` : `Se quitó la marca de ${c.name}`,
+        contacted
+          ? { description: `No va a aparecer en el resumen semanal por ${CONTACT_SNOOZE_DAYS} días.` }
+          : undefined
+      );
+    } catch (e) {
+      toast.error('No se pudo guardar', { description: e instanceof Error ? e.message : undefined });
+    } finally {
+      setSavingContact(null);
     }
   };
 
@@ -220,6 +287,9 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
     },
   ];
   const lossReasons = lossReasonStats(inPeriod);
+  const breakdownRows = breakdown(inPeriod, now, dimension);
+  const breakdownMeta = BREAKDOWNS.find((b) => b.value === dimension) ?? BREAKDOWNS[0];
+  const showAmounts = breakdownHasAmounts(dimension);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -416,6 +486,73 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
               )}
             </Section>
 
+            {/* Desgloses */}
+            <Section
+              title="Desglose"
+              subtitle={
+                showAmounts
+                  ? periodLabel
+                  : `${periodLabel}. Un presupuesto con varios equipos cuenta en cada grupo, por eso no se muestran importes.`
+              }
+              actions={
+                <div className="flex flex-wrap gap-1.5">
+                  {BREAKDOWNS.map((b) => (
+                    <Chip key={b.value} active={dimension === b.value} accent={accent} onClick={() => setDimension(b.value)}>
+                      {b.label}
+                    </Chip>
+                  ))}
+                </div>
+              }
+            >
+              {breakdownRows.length === 0 ? (
+                <EmptyRow text="No hay presupuestos en este período." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs text-muted-foreground border-b">
+                        <th className="text-left font-medium py-2 pr-3">{breakdownMeta.column}</th>
+                        <th className="text-right font-medium py-2 px-3">Enviados</th>
+                        <th className="text-right font-medium py-2 px-3">Aprobados</th>
+                        <th className="text-right font-medium py-2 px-3">Rechazados</th>
+                        <th className="text-right font-medium py-2 px-3">Sin respuesta</th>
+                        <th className="text-right font-medium py-2 px-3">Días hasta<br />aprobar</th>
+                        {showAmounts && <th className="text-right font-medium py-2 px-3">Presupuestado</th>}
+                        {showAmounts && <th className="text-right font-medium py-2 pl-3">Valor aprobado</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {breakdownRows.map(({ key, label, kpis: k }) => (
+                        <tr key={key} className="border-b last:border-0">
+                          <td className="py-2.5 pr-3 font-medium text-slate-800">{label}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{k.sent}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                            {k.approved} <span className="text-muted-foreground">({k.approvalRate}%)</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{k.rejected}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{k.unanswered}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {k.avgDaysToApprove === null ? <span className="text-muted-foreground">—</span> : k.avgDaysToApprove}
+                          </td>
+                          {showAmounts && (
+                            <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.quoted)}</td>
+                          )}
+                          {showAmounts && (
+                            <td className="py-2.5 pl-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.approvedAmount)}</td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {breakdownRows.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  "Días hasta aprobar" es el promedio entre el envío y la aprobación, sólo sobre los aprobados con fecha registrada.
+                </p>
+              )}
+            </Section>
+
             {/* Evolución */}
             <Section
               title="Evolución mensual"
@@ -443,7 +580,7 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
               title="Clientes"
               subtitle={
                 customerTab === 'dormant'
-                  ? `Con ${DORMANT_MIN_BUDGETS} o más presupuestos en el historial y ninguno hace más de ${DORMANT_AFTER_DAYS} días. Son los que conviene contactar.`
+                  ? `Con ${DORMANT_MIN_BUDGETS} o más presupuestos en el historial y ninguno hace más de ${DORMANT_AFTER_DAYS} días. Son los que conviene contactar. Los que marques como contactados no salen en el resumen semanal por ${CONTACT_SNOOZE_DAYS} días.`
                   : `${periodLabel}. Sólo aparecen clientes con al menos un presupuesto en el período.`
               }
               actions={
@@ -469,7 +606,8 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
                         <th className="text-right font-medium py-2 px-3">Presupuestos</th>
                         <th className="text-right font-medium py-2 px-3">Aprobados</th>
                         <th className="text-right font-medium py-2 px-3">Monto</th>
-                        <th className="text-right font-medium py-2 pl-3">Último</th>
+                        <th className="text-right font-medium py-2 px-3">Último</th>
+                        {customerTab === 'dormant' && <th className="text-right font-medium py-2 pl-3">Contacto</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -481,10 +619,20 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
                             {c.approved} <span className="text-muted-foreground">({c.approvalRate}%)</span>
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatMoney(c.quoted)}</td>
-                          <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             {formatDate(c.lastSentAt)}{' '}
                             <span className="text-muted-foreground">· {formatAgo(c.daysSinceLast)}</span>
                           </td>
+                          {customerTab === 'dormant' && (
+                            <td className="py-1.5 pl-3 text-right whitespace-nowrap">
+                              <ContactCell
+                                contactedAt={contactedAtOf(c)}
+                                now={now}
+                                saving={savingContact === c.key}
+                                onToggle={(contacted) => handleToggleContacted(c, contacted)}
+                              />
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -665,6 +813,38 @@ function ValueSplit({ kpis, onOpen }: { kpis: DashboardKpis; onOpen: (kind: Deta
         </div>
       ))}
     </div>
+  );
+}
+
+function ContactCell({
+  contactedAt,
+  now,
+  saving,
+  onToggle,
+}: {
+  contactedAt: string | null;
+  now: Date;
+  saving: boolean;
+  onToggle: (contacted: boolean) => void;
+}) {
+  if (isRecentContact(contactedAt, now)) {
+    return (
+      <span className="inline-flex items-center gap-2 text-xs">
+        <span className="inline-flex items-center gap-1 text-green-800">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          Contactado el {formatDate(contactedAt!)}
+        </span>
+        <Button variant="ghost" size="sm" className="h-7 px-2 rounded-lg" disabled={saving} onClick={() => onToggle(false)}>
+          Deshacer
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <Button variant="outline" size="sm" className="h-7 rounded-lg" disabled={saving} onClick={() => onToggle(true)}>
+      {saving && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+      Marcar contactado
+    </Button>
   );
 }
 

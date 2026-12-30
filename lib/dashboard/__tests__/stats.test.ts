@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   bottomCustomers,
+  breakdown,
+  breakdownHasAmounts,
+  isRecentContact,
+  powerBand,
+  recentlyContactedKeys,
   computeKpis,
   customerKey,
   customerStats,
@@ -37,6 +42,8 @@ function budget(over: Partial<BudgetSummary> & { daysAgo?: number }): BudgetSumm
     total: 100,
     driveWebViewLink: null,
     note: '',
+    seller: '',
+    equipment: [],
     ...rest,
   };
 }
@@ -253,5 +260,89 @@ describe('tiempo hasta la aprobación', () => {
   it('sin fechas registradas no inventa un promedio', () => {
     expect(computeKpis([sentDaysAgo(90, null)], NOW).avgDaysToApprove).toBeNull();
     expect(computeKpis([], NOW).avgDaysToApprove).toBeNull();
+  });
+});
+
+describe('breakdown', () => {
+  const list = () => [
+    budget({ seller: 'Elías', status: 'approved', total: 100, equipment: [{ label: 'Motor eléctrico', power: 3 }] }),
+    budget({ seller: 'elías ', total: 50, equipment: [{ label: 'Motor eléctrico', power: 50 }, { label: 'Motor eléctrico', power: 4 }] }),
+    budget({ seller: 'Ana', status: 'rejected', total: 30, equipment: [{ label: 'Reductor', power: null }, { label: 'Motor eléctrico', power: 100 }] }),
+    budget({ budgetType: 'equipo_nuevo', total: 20, equipment: [{ label: 'Variador de Frecuencia', power: null }] }),
+  ];
+
+  it('por vendedor: agrupa sin importar mayúsculas y deja aparte los sin vendedor', () => {
+    const rows = breakdown(list(), NOW, 'seller');
+    expect(rows.map((r) => [r.label, r.kpis.sent, r.kpis.approved, r.kpis.quoted.ARS])).toEqual([
+      ['Elías', 2, 1, 150],
+      ['Ana', 1, 0, 30],
+      ['Sin vendedor', 1, 0, 20],
+    ]);
+  });
+
+  it('por tipo de presupuesto', () => {
+    const rows = breakdown(list(), NOW, 'budgetType');
+    expect(rows.map((r) => [r.label, r.kpis.sent])).toEqual([
+      ['Reparación', 3],
+      ['Equipo nuevo', 1],
+    ]);
+  });
+
+  it('por equipo: un presupuesto con dos motores cuenta una sola vez en motores', () => {
+    const rows = breakdown(list(), NOW, 'equipment');
+    expect(rows.map((r) => [r.label, r.kpis.sent])).toEqual([
+      ['Motor eléctrico', 3],
+      ['Reductor', 1],
+      ['Variador de Frecuencia', 1],
+    ]);
+    expect(breakdownHasAmounts('equipment')).toBe(false);
+    expect(breakdownHasAmounts('seller')).toBe(true);
+  });
+
+  it('por potencia: bandas en orden, sólo reparaciones', () => {
+    const rows = breakdown(list(), NOW, 'power');
+    expect(rows.map((r) => [r.label, r.kpis.sent])).toEqual([
+      ['Hasta 5 HP', 2],
+      ['Más de 20 a 75 HP', 1],
+      ['Más de 75 HP', 1],
+      ['Sin potencia cargada', 1],
+    ]);
+    expect(powerBand(5).label).toBe('Hasta 5 HP');
+    expect(powerBand(5.5).label).toBe('Más de 5 a 20 HP');
+    expect(powerBand(0).label).toBe('Sin potencia cargada');
+  });
+});
+
+describe('clientes contactados', () => {
+  it('la marca vale 30 días', () => {
+    const at = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
+    expect(isRecentContact(at(1), NOW)).toBe(true);
+    expect(isRecentContact(at(29), NOW)).toBe(true);
+    expect(isRecentContact(at(31), NOW)).toBe(false);
+    expect(isRecentContact(null, NOW)).toBe(false);
+    expect(
+      recentlyContactedKeys(
+        [
+          { customerKey: 'a', contactedAt: at(2) },
+          { customerKey: 'b', contactedAt: at(40) },
+        ],
+        NOW
+      )
+    ).toEqual(new Set(['a']));
+  });
+
+  it('los contactados hace poco salen de la lista de dormidos', () => {
+    const stats = customerStats(
+      [
+        budget({ customerName: 'Uno', daysAgo: 200 }),
+        budget({ customerName: 'Uno', daysAgo: 150 }),
+        budget({ customerName: 'Dos', daysAgo: 210, companyId: 'bamore' }),
+        budget({ customerName: 'Dos', daysAgo: 160 }),
+      ],
+      NOW
+    );
+    expect(dormantCustomers(stats).map((s) => s.name).sort()).toEqual(['Dos', 'Uno']);
+    expect(dormantCustomers(stats, 10, new Set(['uno'])).map((s) => s.name)).toEqual(['Dos']);
+    expect(stats.find((s) => s.name === 'Dos')?.companyIds.sort()).toEqual(['bamore', 'bemec']);
   });
 });

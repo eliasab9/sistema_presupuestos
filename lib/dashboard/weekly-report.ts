@@ -51,7 +51,12 @@ function sumAmounts(list: BudgetSummary[]): MoneyByCurrency {
   return computeKpis(list, new Date(0)).quoted;
 }
 
-export function buildWeeklyReportData(summaries: BudgetSummary[], now: Date): WeeklyReportData {
+export function buildWeeklyReportData(
+  summaries: BudgetSummary[],
+  now: Date,
+  /** Clientes contactados hace poco: no se vuelven a listar. */
+  contactedKeys?: ReadonlySet<string>
+): WeeklyReportData {
   const to = now.getTime();
   const from = to - WEEKLY_REPORT_DAYS * DAY_MS;
 
@@ -68,7 +73,7 @@ export function buildWeeklyReportData(summaries: BudgetSummary[], now: Date): We
     approvedAmountThisWeek: sumAmounts(approvedThisWeek),
     unanswered,
     unansweredAmount: sumAmounts(unanswered),
-    dormant: dormantCustomers(customerStats(summaries, now), WEEKLY_REPORT_MAX_CUSTOMERS),
+    dormant: dormantCustomers(customerStats(summaries, now), WEEKLY_REPORT_MAX_CUSTOMERS, contactedKeys),
   };
 }
 
@@ -170,7 +175,7 @@ export function buildWeeklyReportEmail(
   text.push(
     '',
     `CLIENTES PARA CONTACTAR: ${dormantRows.length}`,
-    `Pedían seguido y hace más de ${DORMANT_AFTER_DAYS} días que no reciben un presupuesto.`
+    `Pedían seguido y hace más de ${DORMANT_AFTER_DAYS} días que no reciben un presupuesto. Los que marques como contactados en el dashboard dejan de aparecer por 30 días.`
   );
   if (dormantRows.length === 0) {
     text.push('No hay clientes para contactar esta semana.');
@@ -230,7 +235,7 @@ ${weekLines.map((l) => `<li>${escapeHtml(l)}</li>`).join('\n')}
 ${unansweredHtml}
 
 <h2 ${h2}>Clientes para contactar: ${dormantRows.length}</h2>
-<p ${muted}>Pedían seguido y hace más de ${DORMANT_AFTER_DAYS} días que no reciben un presupuesto.</p>
+<p ${muted}>Pedían seguido y hace más de ${DORMANT_AFTER_DAYS} días que no reciben un presupuesto. Los que marques como contactados en el dashboard dejan de aparecer por 30 días.</p>
 ${dormantHtml}
 
 <p style="margin:24px 0 0 0"><a href="${escapeHtml(appUrl)}" style="color:#1d4ed8">Abrir el dashboard</a></p>
