@@ -7,6 +7,8 @@ import {
   dormantCustomers,
   filterByPeriod,
   monthlySeries,
+  percentOf,
+  sumMoney,
   topCustomers,
   unansweredBudgets,
   type BudgetSummary,
@@ -48,6 +50,26 @@ describe('computeKpis', () => {
     expect(kpis).toMatchObject({ sent: 4, approved: 1, pending: 3, unanswered: 1, approvalRate: 25 });
     expect(kpis.quoted).toEqual({ ARS: 800, USD: 0 });
     expect(kpis.approvedAmount).toEqual({ ARS: 500, USD: 0 });
+    // Lo no aprobado: 100 fuera de plazo y 200 todavía en plazo.
+    expect(kpis.unansweredAmount).toEqual({ ARS: 100, USD: 0 });
+    expect(kpis.waitingAmount).toEqual({ ARS: 200, USD: 0 });
+  });
+
+  it('aprobado + sin respuesta + en espera suman lo presupuestado', () => {
+    const kpis = computeKpis(
+      [
+        budget({ status: 'approved', total: 700 }),
+        budget({ daysAgo: 30, total: 250 }),
+        budget({ daysAgo: 1, total: 50 }),
+        budget({ daysAgo: 40, total: 9, currency: 'USD' }),
+      ],
+      NOW
+    );
+    const notApproved = sumMoney(kpis.unansweredAmount, kpis.waitingAmount);
+    expect(sumMoney(kpis.approvedAmount, notApproved)).toEqual(kpis.quoted);
+    expect(notApproved).toEqual({ ARS: 300, USD: 9 });
+    expect(percentOf(kpis.approvedAmount.ARS, kpis.quoted.ARS)).toBe(70);
+    expect(percentOf(5, 0)).toBe(0);
   });
 
   it('no mezcla pesos con dólares', () => {

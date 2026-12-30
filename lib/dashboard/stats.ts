@@ -92,6 +92,13 @@ export interface DashboardKpis {
   approvalRate: number;
   quoted: MoneyByCurrency;
   approvedAmount: MoneyByCurrency;
+  /**
+   * Lo no aprobado, partido en dos: lo que ya pasó el plazo sin respuesta y lo
+   * que todavía está dentro del plazo. Aprobado + sin respuesta + en espera
+   * suman exactamente lo presupuestado.
+   */
+  unansweredAmount: MoneyByCurrency;
+  waitingAmount: MoneyByCurrency;
 }
 
 export function computeKpis(list: BudgetSummary[], now: Date): DashboardKpis {
@@ -103,6 +110,8 @@ export function computeKpis(list: BudgetSummary[], now: Date): DashboardKpis {
     approvalRate: 0,
     quoted: emptyMoney(),
     approvedAmount: emptyMoney(),
+    unansweredAmount: emptyMoney(),
+    waitingAmount: emptyMoney(),
   };
   for (const b of list) {
     addMoney(kpis.quoted, b);
@@ -111,7 +120,12 @@ export function computeKpis(list: BudgetSummary[], now: Date): DashboardKpis {
       addMoney(kpis.approvedAmount, b);
     } else {
       kpis.pending += 1;
-      if (isUnanswered(b, now)) kpis.unanswered += 1;
+      if (isUnanswered(b, now)) {
+        kpis.unanswered += 1;
+        addMoney(kpis.unansweredAmount, b);
+      } else {
+        addMoney(kpis.waitingAmount, b);
+      }
     }
   }
   kpis.approvalRate = kpis.sent > 0 ? Math.round((kpis.approved / kpis.sent) * 100) : 0;
@@ -250,4 +264,13 @@ export function unansweredBudgets(list: BudgetSummary[], now: Date): BudgetSumma
   return list
     .filter((b) => isUnanswered(b, now))
     .sort((a, b) => a.sentAt.localeCompare(b.sentAt));
+}
+
+export function sumMoney(a: MoneyByCurrency, b: MoneyByCurrency): MoneyByCurrency {
+  return { ARS: a.ARS + b.ARS, USD: a.USD + b.USD };
+}
+
+/** Porcentaje entero de `part` sobre `total`; 0 si no hay total. */
+export function percentOf(part: number, total: number): number {
+  return total > 0 ? Math.round((part / total) * 100) : 0;
 }

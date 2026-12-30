@@ -11,7 +11,6 @@ import {
   Loader2,
   RefreshCw,
   TrendingUp,
-  Wallet,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,6 +30,8 @@ import {
   dormantCustomers,
   filterByPeriod,
   monthlySeries,
+  percentOf,
+  sumMoney,
   topCustomers,
   unansweredBudgets,
   DORMANT_AFTER_DAYS,
@@ -38,6 +39,7 @@ import {
   UNANSWERED_AFTER_DAYS,
   type BudgetSummary,
   type CustomerStat,
+  type DashboardKpis,
   type DashboardPeriod,
   type MoneyByCurrency,
 } from '@/lib/dashboard/stats';
@@ -280,24 +282,13 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
               ))}
             </div>
 
-            {/* Montos */}
-            <div className="grid sm:grid-cols-2 gap-3">
-              {[
-                { label: 'Monto presupuestado', value: formatMoney(kpis.quoted) },
-                { label: 'Monto aprobado', value: formatMoney(kpis.approvedAmount) },
-              ].map(({ label, value }) => (
-                <div key={label} className="bg-white rounded-2xl border shadow-sm p-4 flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-slate-100">
-                    <Wallet className="h-4 w-4 text-slate-600" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xl font-bold text-slate-800 leading-tight tabular-nums break-words">{value}</div>
-                    <div className="text-xs font-medium text-slate-600 leading-snug">{label}</div>
-                    <div className="text-xs text-muted-foreground leading-snug">Neto, sin IVA · {periodLabel}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {/* Valor aprobado vs. no aprobado */}
+            <Section
+              title="Valor aprobado vs. no aprobado"
+              subtitle={`Importes netos, sin IVA · ${periodLabel}. Presupuestado: ${formatMoney(kpis.quoted)}`}
+            >
+              <ValueSplit kpis={kpis} />
+            </Section>
 
             {/* Comparación por empresa */}
             <Section title="Por empresa" subtitle={periodLabel}>
@@ -310,7 +301,8 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
                       <th className="text-right font-medium py-2 px-3">Aprobados</th>
                       <th className="text-right font-medium py-2 px-3">Sin respuesta</th>
                       <th className="text-right font-medium py-2 px-3">Tasa</th>
-                      <th className="text-right font-medium py-2 pl-3">Presupuestado</th>
+                      <th className="text-right font-medium py-2 px-3">Valor aprobado</th>
+                      <th className="text-right font-medium py-2 pl-3">Valor no aprobado</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -326,7 +318,10 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
                         <td className="py-2.5 px-3 text-right tabular-nums">{k.approved}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{k.unanswered}</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{k.approvalRate}%</td>
-                        <td className="py-2.5 pl-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.quoted)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatMoney(k.approvedAmount)}</td>
+                        <td className="py-2.5 pl-3 text-right tabular-nums whitespace-nowrap">
+                          {formatMoney(sumMoney(k.unansweredAmount, k.waitingAmount))}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -478,6 +473,99 @@ export function DashboardPage({ company, onBack }: DashboardPageProps) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// Colores de estado (no de serie): siempre van con su etiqueta al lado.
+const VALUE_PARTS = [
+  { key: 'approvedAmount', label: 'Aprobado', color: '#15803d' },
+  { key: 'unansweredAmount', label: 'Sin respuesta', color: '#b45309' },
+  { key: 'waitingAmount', label: 'En espera', color: '#94a3b8' },
+] as const;
+
+/**
+ * Cuánto de lo presupuestado se aprobó y cuánto no. Lo no aprobado se parte en
+ * "sin respuesta" (ya pasó el plazo: es lo que se está perdiendo) y "en espera"
+ * (todavía en plazo). Una barra por moneda: pesos y dólares no se mezclan.
+ */
+function ValueSplit({ kpis }: { kpis: DashboardKpis }) {
+  const notApproved = sumMoney(kpis.unansweredAmount, kpis.waitingAmount);
+  const currencies = (['ARS', 'USD'] as const).filter((c) => kpis.quoted[c] > 0);
+  const main = currencies[0] ?? 'ARS';
+
+  if (currencies.length === 0) {
+    return <EmptyRow text="No hay importes presupuestados en este período." />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div className="rounded-xl border p-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#15803d' }} />
+            Aprobado · {kpis.approved} presupuesto{kpis.approved === 1 ? '' : 's'}
+          </div>
+          <div className="mt-1 text-xl font-bold text-slate-800 tabular-nums break-words">
+            {formatMoney(kpis.approvedAmount)}
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {percentOf(kpis.approvedAmount[main], kpis.quoted[main])}% del valor presupuestado
+          </div>
+        </div>
+        <div className="rounded-xl border p-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#b45309' }} />
+            No aprobado · {kpis.pending} presupuesto{kpis.pending === 1 ? '' : 's'}
+          </div>
+          <div className="mt-1 text-xl font-bold text-slate-800 tabular-nums break-words">
+            {formatMoney(notApproved)}
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {percentOf(notApproved[main], kpis.quoted[main])}% del valor presupuestado
+          </div>
+          <dl className="mt-2 pt-2 border-t text-xs space-y-1">
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-600">Sin respuesta, más de {UNANSWERED_AFTER_DAYS} días ({kpis.unanswered})</dt>
+              <dd className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.unansweredAmount)}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-slate-600">En espera, todavía en plazo ({kpis.pending - kpis.unanswered})</dt>
+              <dd className="tabular-nums font-medium text-slate-800 whitespace-nowrap">{formatMoney(kpis.waitingAmount)}</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+
+      {currencies.map((currency) => (
+        <div key={currency} className="space-y-1.5">
+          {currencies.length > 1 && (
+            <div className="text-xs font-medium text-muted-foreground">{currency === 'USD' ? 'Dólares' : 'Pesos'}</div>
+          )}
+          <div className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-slate-100">
+            {VALUE_PARTS.map((part) => {
+              const amount = kpis[part.key][currency];
+              if (amount <= 0) return null;
+              return (
+                <div
+                  key={part.key}
+                  title={`${part.label}: ${formatAmount(amount, currency)}`}
+                  style={{ width: `${(amount / kpis.quoted[currency]) * 100}%`, backgroundColor: part.color }}
+                />
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+            {VALUE_PARTS.map((part) => (
+              <span key={part.key} className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm" style={{ backgroundColor: part.color }} />
+                {part.label} {percentOf(kpis[part.key][currency], kpis.quoted[currency])}% ·{' '}
+                <span className="tabular-nums">{formatAmount(kpis[part.key][currency], currency)}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
