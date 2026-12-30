@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-const PUBLIC_PATHS = ['/login', '/api/auth/login'];
+// `/api/cron/` no lleva cookie: lo llama el cron de Vercel. Cada ruta de ahí
+// valida por su cuenta el `Authorization: Bearer <CRON_SECRET>`.
+const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/cron/'];
 
 export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

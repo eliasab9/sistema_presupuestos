@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { z } from 'zod';
-import { env } from '@/lib/config';
 import { createLogger } from '@/lib/logger';
 import { resolveAttachment } from '@/lib/delivery/file-builder';
+import { createCompanyTransport, getCompanyMailConfig } from '@/lib/delivery/mail-config';
 
 const log = createLogger('email/send');
 
@@ -36,36 +36,6 @@ function textToHtml(text: string): string {
     .split('\n\n')
     .map(para => `<p style="margin:0 0 1em 0">${para.replace(/\n/g, '<br>')}</p>`)
     .join('');
-}
-
-interface CompanyMailConfig {
-  user: string;
-  pass: string;
-  fromName: string;
-  replyTo: string;
-}
-
-function getCompanyConfig(companyId: 'bemec' | 'bamore'): CompanyMailConfig | null {
-  if (companyId === 'bemec') {
-    const user = env.GMAIL_USER_BEMEC;
-    const pass = env.GMAIL_PASS_BEMEC;
-    if (!user || !pass) return null;
-    return {
-      user,
-      pass,
-      fromName: 'BEMEC - Cotizaciones',
-      replyTo: env.GMAIL_REPLY_BEMEC ?? 'eagustin@bemec.ar',
-    };
-  }
-  const user = env.GMAIL_USER_BAMORE;
-  const pass = env.GMAIL_PASS_BAMORE;
-  if (!user || !pass) return null;
-  return {
-    user,
-    pass,
-    fromName: 'BAMORE S.R.L. - Cotizaciones',
-    replyTo: env.GMAIL_REPLY_BAMORE ?? 'ventas@bamore.com.ar',
-  };
 }
 
 /**
@@ -110,7 +80,7 @@ export async function POST(request: NextRequest) {
     const attachment = formData.get('attachment') as Blob | null;
 
     // Obtener config de la empresa
-    const config = getCompanyConfig(companyId);
+    const config = getCompanyMailConfig(companyId);
     if (!config) {
       return NextResponse.json(
         {
@@ -123,15 +93,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Crear transporter de Gmail
-    const transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 587,
-      secure: false, // STARTTLS
-      auth: {
-        user: config.user,
-        pass: config.pass, // Contraseña de aplicación
-      },
-    });
+    const transporter = createCompanyTransport(config);
 
     // Construir lista de CC
     const ccList = ccRaw

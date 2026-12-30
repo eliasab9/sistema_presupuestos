@@ -1,3 +1,9 @@
 {
-  "installCommand": "pnpm install --no-frozen-lockfile"
+  "installCommand": "pnpm install --no-frozen-lockfile",
+  "crons": [
+    {
+      "path": "/api/cron/weekly-report",
+      "schedule": "0 11 * * 1"
+    }
+  ]
 }

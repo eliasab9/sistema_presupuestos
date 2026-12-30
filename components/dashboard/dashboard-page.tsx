@@ -11,6 +11,7 @@ import {
   Hourglass,
   XCircle,
   Loader2,
+  Mail,
   RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,8 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from '@/components/ui/chart';
-import { fetchBudgetSummaries } from '@/lib/storage/budgets-api';
+import { toast } from 'sonner';
+import { fetchBudgetSummaries, sendWeeklyReportNow } from '@/lib/storage/budgets-api';
 import {
   bottomCustomers,
   computeKpis,
@@ -94,6 +96,7 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
   const [data, setData] = useState<Record<CompanyId, BudgetSummary[]> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [sendingReport, setSendingReport] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -118,6 +121,25 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
   useEffect(() => {
     load();
   }, [load]);
+
+  // Manda ahora el mismo correo que sale solo los lunes, para la empresa
+  // elegida (o las dos). Sirve para verlo sin esperar a la semana que viene.
+  const handleSendReport = async () => {
+    const ids = scope === 'all' ? COMPANY_IDS : [scope];
+    setSendingReport(true);
+    try {
+      for (const id of ids) {
+        const to = await sendWeeklyReportNow(id);
+        toast.success(`Resumen de ${COMPANIES[id].name} enviado`, { description: `A ${to.join(', ')}` });
+      }
+    } catch (e) {
+      toast.error('No se pudo enviar el resumen', {
+        description: e instanceof Error ? e.message : undefined,
+      });
+    } finally {
+      setSendingReport(false);
+    }
+  };
 
   // Al entrar o salir de una sección la lista arranca desde arriba.
   useEffect(() => {
@@ -214,6 +236,17 @@ export function DashboardPage({ company, onBack, onEditBudget }: DashboardPagePr
             <h1 className="text-base font-bold leading-tight truncate text-slate-800">Dashboard</h1>
             <p className="text-xs text-muted-foreground">Presupuestos enviados, aprobados y clientes</p>
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-xl"
+            onClick={handleSendReport}
+            disabled={sendingReport}
+            title="Envía ahora el resumen semanal por correo (el mismo que sale solo los lunes)"
+          >
+            {sendingReport ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Mail className="h-4 w-4 mr-1.5" />}
+            Enviar resumen
+          </Button>
           <Button variant="outline" size="sm" className="rounded-xl" onClick={load} disabled={loading}>
             {loading ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-1.5" />}
             Actualizar

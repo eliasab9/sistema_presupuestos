@@ -150,3 +150,17 @@ export async function saveBudgetNote(id: string, companyId: CompanyId, note: str
     throw new Error(body?.message || `No se pudo guardar la nota (${res.status}).`);
   }
 }
+
+/** Manda ahora el resumen semanal de una empresa. Devuelve los destinatarios. */
+export async function sendWeeklyReportNow(companyId: CompanyId): Promise<string[]> {
+  const res = await fetch(`/api/reports/weekly?companyId=${encodeURIComponent(companyId)}`, {
+    method: 'POST',
+    redirect: 'manual',
+  });
+  if (res.type === 'opaqueredirect') throw new Error('Sesión vencida. Volvé a iniciar sesión.');
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; to?: string[]; error?: string; message?: string } | null;
+  if (!res.ok || !body?.ok) {
+    throw new Error(body?.error || body?.message || `No se pudo enviar el resumen (${res.status}).`);
+  }
+  return body.to ?? [];
+}

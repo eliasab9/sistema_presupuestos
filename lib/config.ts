@@ -34,6 +34,11 @@ export const env = {
   GMAIL_PASS_BAMORE:          process.env.GMAIL_PASS_BAMORE,
   GMAIL_REPLY_BAMORE:         process.env.GMAIL_REPLY_BAMORE,
 
+  // Resumen semanal por correo
+  CRON_SECRET:                process.env.CRON_SECRET,
+  WEEKLY_REPORT_TO_BEMEC:     process.env.WEEKLY_REPORT_TO_BEMEC,
+  WEEKLY_REPORT_TO_BAMORE:    process.env.WEEKLY_REPORT_TO_BAMORE,
+
   // Anthropic AI
   ANTHROPIC_API_KEY:          process.env.ANTHROPIC_API_KEY,
 
