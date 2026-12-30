@@ -4,6 +4,7 @@ import { budgets } from '@/lib/db/schema';
 import { and, eq, ne, desc } from 'drizzle-orm';
 import { parseJsonBody } from '@/lib/api/validation';
 import { budgetPostSchema, type BudgetPostBody } from './schema';
+import { repairBudgetTotal } from '@/lib/pricing/repair-total';
 import type { Budget } from '@/types/budget';
 
 /**
@@ -177,7 +178,12 @@ function rowToClientBudget(r: typeof budgets.$inferSelect): Partial<Budget> & {
     subtotalMachining: Number(r.subtotalMachining ?? 0),
     subtotalGeneral: Number(r.subtotalGeneral ?? 0),
     totalTax: Number(r.totalTax ?? 0),
-    totalFinal: Number(r.totalFinal ?? 0),
+    // En reparación `total_final` guarda un solo equipo: el listado muestra el
+    // total del presupuesto completo, sumando todas las secciones.
+    totalFinal:
+      r.budgetType === 'equipo_nuevo'
+        ? Number(r.totalFinal ?? 0)
+        : repairBudgetTotal(r.allSections, Number(r.totalFinal ?? 0)),
     status: (r.status as Budget['status']) ?? undefined,
     sentAt: r.sentAt?.toISOString(),
     createdAt: r.createdAt.toISOString(),
